@@ -316,3 +316,80 @@ export const RIBBONS = {
       stops: [0.3, 0.55, 0.8], fadeStart: 0.62, tailAlpha: 0.35, fray: 0.1, seed: 4.1 },
   ],
 };
+
+// ---------------------------------------------------------------------------
+// M4: CHERRY BLOSSOM (src/blossom/branch.js, flowers.js)
+// World-space group at depth D (design space un-projected, so it matches the reference at rest
+// and gains parallax). Points are REFERENCE PX [x, y, dz]: dz = world units toward the camera.
+// Branch radius r = [root, tip] in ref px. Clusters [x, y, n] are hand-placed flower groups
+// read off the reference; each gets a twig from the nearest point of branch `b`.
+export const BLOSSOM = {
+  D: 55,
+  seed: 7,
+  branches: [
+    // 0: main, enters from the right edge at y ≈ 100 and arches down-left to the tip (0.74, 0.25)
+    { pts: [[1600, 80, 0], [1500, 96, 0.5], [1456, 106, 1], [1420, 124, 1.5], [1395, 140, 2], [1365, 150, 1.5], [1330, 155, 1], [1295, 157, 0.5], [1265, 161, 0], [1235, 166, -0.5], [1205, 171, -0.5], [1178, 176, 0], [1150, 184, 0.5], [1120, 192, 0.5], [1092, 199, 0], [1072, 203, 0]], r: [8, 0.9], taper: 0.5 },
+    // 1: drooping sub-branch from the main one
+    { parent: 0, pts: [[1376, 147, 1.8], [1364, 168, 1.6], [1350, 190, 1], [1330, 201, 0.5], [1309, 210, 0], [1291, 221, -0.5], [1276, 235, -0.5], [1264, 250, 0]], r: [3.8, 0.8] },
+    // 2: upper branch behind the JOIN button (deeper and softer: atmospheric fade)
+    { pts: [[1600, 22, -7], [1500, 40, -6], [1456, 50, -6], [1420, 60, -6], [1392, 63, -6], [1362, 52, -6], [1332, 39, -6], [1300, 28, -6]], r: [3.4, 0.7], fade: 0.4, barkFade: 0.65, blur: 0.12 },
+    // 3: second branch at the right edge near y 0.30
+    { pts: [[1600, 178, 2.5], [1500, 196, 2.5], [1456, 206, 2.5], [1433, 224, 2.5], [1416, 249, 2.5], [1405, 280, 2.5]], r: [5, 0.9], blur: 0.05 },
+  ],
+  clusters: [
+    // [x, y, flowers, branch]
+    [1074, 190, 3, 0], [1098, 156, 3, 0], [1150, 168, 4, 0], [1184, 134, 2, 0], [1236, 140, 4, 0],
+    [1298, 134, 3, 0], [1340, 132, 2, 0], [1386, 92, 2, 0], [1432, 138, 3, 0], [1326, 180, 4, 1],
+    [1360, 184, 2, 1], [1290, 214, 3, 1], [1262, 250, 1, 1], [1440, 184, 2, 3], [1440, 214, 1, 3],
+    [1405, 276, 2, 3], [1422, 38, 3, 2], [1346, 34, 2, 2], [1310, 28, 1, 2], [1442, 84, 2, 2],
+  ],
+  edgeBlur: 0.08, // flowers toward the right edge go out of focus (petal-length units)
+  edgeBlurX: [1395, 1460],
+  buds: 13, // extra buds on short sprigs along the branches
+  halfOpen: 0.12, // share of cluster flowers that are only half open
+  flowerPx: { right: [28, 46], tip: [22, 30], xTip: 1130, xRight: 1360 }, // flower width (ref px) by x
+  sprigs: { spacing: 44, len: [6, 13] }, // short bare twigs along the branches (ref px)
+  twigR: [1.25, 0.55], // cluster twig radius (ref px)
+  pedicel: [6, 13], // flower stem length (ref px)
+  sway: { px: 4.5, gustPx: 13, gustDir: [-0.55, -0.83], every: [8, 12], dur: 3.4, release: [4, 8] },
+  colors: {
+    bark: '#3A4560', barkDark: '#1C2334', barkLit: '#7C89A6', lichen: '#AEB9CC',
+    base: '#43579A', mid: '#A3B8E4', tip: '#D3DEF3', bud: '#8FA6D9', stamen: '#4A5C9C', anther: '#2E3B70',
+  },
+  light: [-0.45, 0.65, 0.6],
+};
+
+// ---------------------------------------------------------------------------
+// M4: FALLING PETALS (src/blossom/petals.js)
+// Pool per quality (QUALITY.levels[q].petals). Each petal lives at a depth D in one of three
+// buckets (they pass behind the nearer mountains; near petals draw after the katana) and is
+// simulated in reference px on the screen plane. Sizes are on-screen ref px. Blur = circle of
+// confusion: coc px = k · (1/D − 1/focus) in front of the focus, × behind for farther petals.
+export const PETALS = {
+  buckets: [
+    { name: 'far', share: 0.25, D: [330, 430], px: [10, 16], renderOrder: -332 },
+    { name: 'mid', share: 0.45, D: [95, 240], px: [12, 22], renderOrder: -88 },
+    { name: 'near', share: 0.3, D: [9, 50], px: [22, 44], renderOrder: 1100, huge: 3, hugePx: [60, 140] },
+  ],
+  focus: 55, // the blossom's depth
+  coc: { k: 230, behind: 0.35, max: 30 },
+  gravity: 70, // px/s² (screen), scaled by (40/D)^0.4 so near petals fall faster on screen
+  drag: { normal: 2.6, tangent: 0.35 }, // 1/s: plate drag across / along the petal
+  align: 5, // restoring torque toward facing the viewer (rad/s² per unit tilt)
+  flutter: 4.5, // periodic flutter torque (rad/s²): the wobble that tilts petals and makes them glide
+  spin: [0.4, 1.6], // rad/s about the petal's own normal
+  angDamp: 1.6,
+  wind: { x: -34, y: 14, turb: 26, len: 260 }, // px/s (screen, y down): drift toward the lower left
+  pointer: { radiusCss: 150, push: 900 }, // px/s² at the cursor, smooth falloff
+  fogY: [0.83, 0.98], // mid/far petals fade into the bottom fog (design y)
+  colors: { base: '#4E68B0', mid: '#809BD5', tip: '#B2C4E8' },
+  // opening (and reduced-motion) scatter: petals seeded where the reference shows them
+  // [x, y, px, rotDeg, bucket]
+  seeds: [
+    [62, 204, 22, -20, 'mid'], [45, 211, 10, 40, 'far'], [1005, 220, 17, 15, 'mid'], [80, 368, 22, -35, 'mid'],
+    [220, 305, 9, 20, 'far'], [568, 506, 17, 60, 'mid'], [640, 527, 15, -10, 'mid'], [1429, 582, 16, 30, 'mid'],
+    [1212, 593, 24, -25, 'near'], [1127, 657, 13, 10, 'mid'], [583, 721, 15, 40, 'mid'], [141, 765, 34, -30, 'near'],
+    [1391, 700, 96, -32, 'near'], [1396, 277, 30, 20, 'near'], [1062, 105, 11, 0, 'far'], [1165, 237, 12, 35, 'far'],
+    [58, 61, 8, 10, 'far'], [251, 108, 7, -20, 'far'], [534, 321, 7, 15, 'far'], [516, 412, 6, 50, 'far'],
+  ],
+};

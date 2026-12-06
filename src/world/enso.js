@@ -118,7 +118,13 @@ export function createEnso() {
     draw(t) {
       drawStart = t;
     },
-    update(t) {
+    /** still: reduced motion → the finished enso, no rotation */
+    update(t, still = false) {
+      if (still) {
+        mat.uniforms.uProgress.value = 1;
+        mesh.rotation.z = 0;
+        return;
+      }
       if (drawStart == null) drawStart = t;
       const k = Math.min(1, (t - drawStart) / (ENSO.drawMs / 1000));
       // ink slows as the brush runs dry

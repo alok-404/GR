@@ -9,6 +9,7 @@ import { createEnso } from './enso.js';
 import { createPost } from './post.js';
 import { createKatana } from '../katana/katana.js';
 import { createRibbons } from '../katana/ribbons.js';
+import { createBlossom } from '../blossom/index.js';
 import { A0, TAN } from './space.js';
 
 function pickQuality() {
@@ -71,7 +72,8 @@ export function startWorld(canvas) {
   const fog = createFog(quality);
   scene.add(fog.group);
 
-  const post = createPost(renderer, scene, camera, { msaa: quality === 'low' ? 0 : 4 });
+  const msaa = quality === 'low' ? 0 : 4;
+  const post = createPost(renderer, scene, camera, { msaa });
 
   // ---- hero katana + ribbons (M3) --------------------------------------------
   // Both live in CAMERA SPACE, so the world rig (parallax, scroll dolly) never moves them on
@@ -79,11 +81,19 @@ export function startWorld(canvas) {
   // list after the whole world (renderOrder 1000/1001), so mountains and fog cannot cover them.
   // They are built AFTER the first world frame (idle callback), their shaders compiled with
   // compileAsync, the cloth pre-warmed in slices, and only then faded in (see buildHero).
+  // ---- cherry blossom + falling petals (M4) ------------------------------------
+  // World space (design space at BLOSSOM.D): real parallax. The petals' near bucket draws
+  // after the katana (renderOrder 1100) and is depth-tested against it.
+  let cssPerRef = W / REF.w; // CSS px per reference px, measured from the katana slot on layout
+  const blossom = createBlossom({ quality, reduced, msaa, cssPerRef: () => cssPerRef });
+  scene.add(blossom.group);
+  // reused frame object for blossom.update (no per-frame allocation)
+  const bFrame = { t: 0, dt: 0, pointer: null, vw: W, vh: H, camera };
+
   scene.add(camera);
   const updaters = []; // later milestones attach per-frame layers via world.add()
   let katana = null;
   let ribbons = null;
-  let cssPerRef = W / REF.w; // CSS px per reference px, measured from the slot on layout
   const header = document.getElementById('site-header');
   const slot = document.querySelector('.logo-katana');
   const slotRefW = KATANA.refRect.x1 - KATANA.refRect.x0;
@@ -112,6 +122,7 @@ export function startWorld(canvas) {
   // one reusable frame object for katana.update / ribbons.update (no per-frame allocations)
   const kFrame = { t: 0, dt: 0, pointer: { x: 0, y: 0, inside: false }, scrollVel: 0, reduced, camera, vw: W, vh: H };
   const kPtr = kFrame.pointer;
+  bFrame.pointer = kPtr;
   const kAnchor = new THREE.Vector3();
   const kAxis = new THREE.Vector3();
   // ribbon inputs from the katana's current pose: the knot, and the blade's direction there as
@@ -129,7 +140,7 @@ export function startWorld(canvas) {
   let revealT = 0;
   const REVEAL_S = 0.4;
   const PREWARM_SLICE = 24; // sub-steps per frame (≈ 3 ms at the high level)
-  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
+  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, blossom, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
   const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 50));
   let heroResolve;
   world.heroReady = new Promise((res) => (heroResolve = res));
@@ -216,8 +227,8 @@ export function startWorld(canvas) {
   function resize() {
     W = canvas.clientWidth || innerWidth;
     H = canvas.clientHeight || innerHeight;
-    kFrame.vw = W;
-    kFrame.vh = H;
+    kFrame.vw = bFrame.vw = W;
+    kFrame.vh = bFrame.vh = H;
     sizeBuffers();
     const a = W / H;
     camera.aspect = a;
@@ -249,6 +260,7 @@ export function startWorld(canvas) {
       resScale = QUALITY.resolutionSteps[step];
       fog.setOctaves(step >= 2 ? 2 : 3);
       applyRibbonLevel();
+      blossom.setLevel(step);
       sizeBuffers();
     }
   }
@@ -315,9 +327,14 @@ export function startWorld(canvas) {
 
     sky.update(t, camera.aspect);
     fog.update(t);
-    enso.update(reduced ? 1e9 : t);
+    enso.update(t, reduced);
     for (const m of allTimed) if (m.uniforms.uTime) m.uniforms.uTime.value = t;
     for (const fn of updaters) fn(t, dt);
+
+    // blossom sway, gusts and falling petals
+    bFrame.t = t;
+    bFrame.dt = reduced ? 0 : dt;
+    blossom.update(bFrame);
 
     // katana: levitation, parallax, glint; then the ribbons pinned to its knot
     updateHero(dt, rawDt);
