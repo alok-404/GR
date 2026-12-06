@@ -388,9 +388,23 @@ export function createTitle({ reduced = false, root = document.querySelector('.t
       b.type = 'button';
       b.className = 'lang-dot';
       b.setAttribute('aria-label', `GREVIX in ${l.label}`);
+      b.tabIndex = i === 0 ? 0 : -1; // one tab stop for the group; arrows move between dots
       b.addEventListener('click', () => go(i));
       dotsBox.appendChild(b);
       dots.push(b);
+    });
+    dotsBox.addEventListener('keydown', (e) => {
+      const k = dots.indexOf(document.activeElement);
+      if (k < 0) return;
+      let j = -1;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') j = (k + 1) % dots.length;
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') j = (k - 1 + dots.length) % dots.length;
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = dots.length - 1;
+      if (j < 0) return;
+      e.preventDefault();
+      dots[j].focus();
+      go(j);
     });
   }
   function setLabel(i) {
@@ -400,7 +414,10 @@ export function createTitle({ reduced = false, root = document.querySelector('.t
       label.lang = l.code;
       label.dir = l.rtl ? 'rtl' : 'ltr';
     }
-    dots.forEach((d, k) => d.setAttribute('aria-pressed', k === i ? 'true' : 'false'));
+    dots.forEach((d, k) => {
+      d.setAttribute('aria-pressed', k === i ? 'true' : 'false');
+      d.tabIndex = k === i ? 0 : -1;
+    });
   }
   if (root) root.classList.add('is-on');
 
@@ -426,6 +443,10 @@ export function createTitle({ reduced = false, root = document.querySelector('.t
     ready: firstReady,
     get current() {
       return ST[2];
+    },
+    /** the loop has started (a mask is on the plane) */
+    get started() {
+      return started;
     },
     get phase() {
       return ST[1];

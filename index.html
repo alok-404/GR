@@ -70,6 +70,10 @@
       </button>
     </header>
 
+    <!-- M7: the hero katana + ribbons render in their own transparent canvas ABOVE the header bar
+         (stage.js), so the compact frosted header can cover scrolling content without hiding it -->
+    <canvas class="hero-gl" id="hero-gl" aria-hidden="true" tabindex="-1"></canvas>
+
     <main id="main">
       <section class="hero" id="home" aria-labelledby="hero-title">
         <h1 id="hero-title" class="visually-hidden">GREVIX</h1>
@@ -84,12 +88,79 @@
         </a>
       </section>
 
-      <section class="content-section" id="about" aria-labelledby="h-about"><h2 id="h-about">About</h2></section>
-      <section class="content-section" id="projects" aria-labelledby="h-projects"><h2 id="h-projects">Projects</h2></section>
-      <section class="content-section" id="events" aria-labelledby="h-events"><h2 id="h-events">Events</h2></section>
-      <section class="content-section" id="community" aria-labelledby="h-community"><h2 id="h-community">Community</h2></section>
-      <section class="content-section" id="blog" aria-labelledby="h-blog"><h2 id="h-blog">Blog</h2></section>
+      <!-- M7 content. PLACEHOLDER COPY: the texts, projects, events and posts below are neutral
+           samples in the right shape; replace them with GREVIX's real content (see README). -->
+      <section class="content-section" id="about" aria-labelledby="h-about">
+        <header class="sec-head">
+          <p class="sec-kicker">01</p>
+          <h2 id="h-about">About</h2>
+          <svg class="h-rule" aria-hidden="true" focusable="false"><use href="#i-brush-rule" /></svg>
+        </header>
+        <p class="sec-lead">GREVIX is a community of makers: students, designers and engineers who build things together, in the open, and learn by shipping.</p>
+        <ul class="cards cards-3" role="list">
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><h3>Build</h3><p>Ideas meet people. Small teams form around a problem and ship something real each season.</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><h3>Learn</h3><p>Workshops, pairing and reviews run by members, for members, from first commit to first launch.</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><h3>Share</h3><p>Every project is documented and open, so the next team starts further ahead.</p></article></li>
+        </ul>
+      </section>
+
+      <section class="content-section" id="projects" aria-labelledby="h-projects">
+        <header class="sec-head">
+          <p class="sec-kicker">02</p>
+          <h2 id="h-projects">Projects</h2>
+          <svg class="h-rule" aria-hidden="true" focusable="false"><use href="#i-brush-rule" /></svg>
+        </header>
+        <ul class="cards cards-2" role="list">
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample · Web</p><h3>Project title</h3><p>A short line on what the project does, who it is for and what makes it interesting.</p><p class="card-meta">Team of 4 · In progress</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample · Hardware</p><h3>Project title</h3><p>A short line on what the project does, who it is for and what makes it interesting.</p><p class="card-meta">Team of 3 · Shipped</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample · Design</p><h3>Project title</h3><p>A short line on what the project does, who it is for and what makes it interesting.</p><p class="card-meta">Team of 2 · Prototype</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample · Research</p><h3>Project title</h3><p>A short line on what the project does, who it is for and what makes it interesting.</p><p class="card-meta">Team of 5 · In progress</p></article></li>
+        </ul>
+      </section>
+
+      <section class="content-section" id="events" aria-labelledby="h-events">
+        <header class="sec-head">
+          <p class="sec-kicker">03</p>
+          <h2 id="h-events">Events</h2>
+          <svg class="h-rule" aria-hidden="true" focusable="false"><use href="#i-brush-rule" /></svg>
+        </header>
+        <ol class="events" role="list">
+          <li><article class="card card-row"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="ev-when"><span>Weekly</span></p><div><h3>Build night</h3><p>An open evening to work side by side, ask for help and show progress.</p></div></article></li>
+          <li><article class="card card-row"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="ev-when"><span>Monthly</span></p><div><h3>Workshop</h3><p>A hands-on session on one tool or technique, led by a member.</p></div></article></li>
+          <li><article class="card card-row"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="ev-when"><span>Each term</span></p><div><h3>Demo day</h3><p>Teams present what they built. Everyone is welcome to watch.</p></div></article></li>
+        </ol>
+      </section>
+
+      <section class="content-section" id="community" aria-labelledby="h-community">
+        <header class="sec-head">
+          <p class="sec-kicker">04</p>
+          <h2 id="h-community">Community</h2>
+          <svg class="h-rule" aria-hidden="true" focusable="false"><use href="#i-brush-rule" /></svg>
+        </header>
+        <div class="card card-cta"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><h3>Join GREVIX</h3><p>New members are welcome at any level of experience. Come to a build night, bring an idea or join a team that needs your skills.</p><a class="cta" href="mailto:hello@example.com"><svg class="cta-star" aria-hidden="true" focusable="false"><use href="#i-star" /></svg><span>Request an invite</span></a></div>
+      </section>
+
+      <section class="content-section" id="blog" aria-labelledby="h-blog">
+        <header class="sec-head">
+          <p class="sec-kicker">05</p>
+          <h2 id="h-blog">Blog</h2>
+          <svg class="h-rule" aria-hidden="true" focusable="false"><use href="#i-brush-rule" /></svg>
+        </header>
+        <ul class="cards cards-3" role="list">
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample post · 5 min</p><h3>Post title</h3><p>A two-line excerpt that invites the reader into the story behind a project or event.</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample post · 3 min</p><h3>Post title</h3><p>A two-line excerpt that invites the reader into the story behind a project or event.</p></article></li>
+          <li><article class="card"><svg class="card-sg" aria-hidden="true" focusable="false"><use href="#i-seigaiha" /></svg><p class="card-tag">Sample post · 7 min</p><h3>Post title</h3><p>A two-line excerpt that invites the reader into the story behind a project or event.</p></article></li>
+        </ul>
+      </section>
     </main>
+
+    <footer class="site-footer">
+      <p class="ft-mark">GREVIX</p>
+      <nav class="ft-nav" aria-label="Footer">
+        <a href="#about">About</a><a href="#projects">Projects</a><a href="#events">Events</a><a href="#community">Community</a><a href="#blog">Blog</a>
+      </nav>
+      <p class="ft-small">Made with ink and code. © <span class="ft-year">2026</span> GREVIX</p>
+    </footer>
 
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -282,11 +282,12 @@ export function createPetals({ quality = 'high', reduced = false, cssPerRef = ()
   let active = 1;
   // [sim clock, sub-step]: a typed array, and read inside step() rather than passed to it
   // (closure doubles box on every write; double arguments box on every non-inlined call)
-  const CLK = new Float64Array(2);
+  const CLK = new Float64Array(3);
+  CLK[2] = 1; // horizontal squeeze (narrow / portrait views: the 16:9 design range → the visible width)
 
   function writeInstance(i) {
     designToWorld(X[i] / REF.w, Y[i] / REF.h, D[i], tmpA);
-    v3.set(tmpA[0], tmpA[1], tmpA[2]);
+    v3.set(tmpA[0] * CLK[2], tmpA[1], tmpA[2]); // CLK[2]: horizontal squeeze into a narrow view
     qq.set(Q[i * 4], Q[i * 4 + 1], Q[i * 4 + 2], Q[i * 4 + 3]);
     sc.setScalar(pxToWorld(SZ[i], D[i]));
     mat.compose(v3, qq, sc);
@@ -334,7 +335,7 @@ export function createPetals({ quality = 'high', reduced = false, cssPerRef = ()
       PUSHX[i] = 0;
       PUSHY[i] = 0;
       const hh = D[i] * TAN;
-      const wx = (X[i] / REF.w - 0.5) * 2 * hh * A0;
+      const wx = (X[i] / REF.w - 0.5) * 2 * hh * A0 * CLK[2];
       const wy = (0.5 - Y[i] / REF.h) * 2 * hh;
       const wz = -D[i];
       const cw = VP[3] * wx + VP[7] * wy + VP[11] * wz + VP[15];
@@ -475,6 +476,11 @@ export function createPetals({ quality = 'high', reduced = false, cssPerRef = ()
     return done;
   }
 
+  /** portrait / narrow views: squeeze the design's width into the visible width (k ≤ 1) */
+  function setSqueeze(k) {
+    CLK[2] = Math.min(1, Math.max(0.1, k));
+  }
+
   /** dynamic quality: keep this share of each bucket simulated and drawn */
   function setActive(share) {
     active = Math.max(0.2, Math.min(1, share));
@@ -488,6 +494,7 @@ export function createPetals({ quality = 'high', reduced = false, cssPerRef = ()
     update,
     release,
     setActive,
+    setSqueeze,
     get count() {
       return total;
     },

@@ -42,7 +42,7 @@ export function createCurtain(root = document.getElementById('curtain')) {
   const inks = [...root.querySelectorAll('.ce-ink')];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const gl = canvas && canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
-  const S = { part: 0, fade: 0, progress: 0, shown: 0, alive: true };
+  const S = { part: 0, fade: 0, progress: 0, shown: 0, alive: true, running: true };
   let prog = null;
   let uni = null;
   if (gl) {
@@ -82,7 +82,7 @@ export function createCurtain(root = document.getElementById('curtain')) {
   }
   const t0 = performance.now();
   function frame(now) {
-    if (!S.alive) return;
+    if (!S.alive || !S.running) return;
     // the ensō ring follows the loading progress (eased, never runs backwards)
     S.shown += (S.progress - S.shown) * 0.2;
     const off = (1 - Math.min(1, S.shown)).toFixed(4);
@@ -111,6 +111,18 @@ export function createCurtain(root = document.getElementById('curtain')) {
     destroy() {
       S.alive = false;
       root.remove();
+    },
+    /** reusable mode (the cloud wipe): stop drawing and hide, or show and draw again */
+    pause() {
+      S.running = false;
+      root.style.display = 'none';
+    },
+    resume() {
+      root.style.display = 'block';
+      if (!S.running) {
+        S.running = true;
+        requestAnimationFrame(frame);
+      }
     },
     get hasGL() {
       return !!prog;

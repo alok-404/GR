@@ -12,6 +12,12 @@ npm run build && npm run preview   # http://localhost:4173 — judge performance
 
 URL flags: `?quality=low|medium|high` forces a quality tier, and `?noadapt` turns off dynamic quality (for QA screenshots).
 
+Judge performance with the production build (`npm run build && npm run preview`), not the dev server. The dev server is unbundled and slower. Adaptive quality is on by default (add `?noadapt` to fix the tier). `?nointro` skips the loading curtain for testing.
+
+## Placeholder content
+
+The About, Projects, Events, Community and Blog sections in `index.html` contain neutral **sample copy** in the right shape: project titles, event cadences, post excerpts and an invite link to `mailto:hello@example.com`. Replace them with GREVIX's real content before launch.
+
 ## Project docs
 
 - `docs/BRIEF.md`: the full specification.

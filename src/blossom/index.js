@@ -7,7 +7,7 @@
 // the petals hold their opening scatter.
 import * as THREE from 'three';
 import { BLOSSOM } from '../config.js';
-import { pxToWorld } from '../world/space.js';
+import { pxToWorld, designToWorld, A0, TAN } from '../world/space.js';
 import { buildBranch } from './branch.js';
 import { createFlowers } from './flowers.js';
 import { createPetals } from './petals.js';
@@ -40,12 +40,17 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
   const rnd = rand(31);
   const dir = [S.gustDir[0], S.gustDir[1]];
   // hot scalars in a typed array (closure doubles box a heap number on every write)
-  const T = new Float64Array(5); // [time, gust clock (−1 = none), next gust, next trickle, intro]
+  const T = new Float64Array(9); // [time, gust clock, next gust, next trickle, intro, slide, scale, x, y]
   const TIME = 0;
   const GUST = 1;
   const NEXT = 2;
   const TRICKLE = 3;
   const INTRO = 4;
+  const SLIDE = 5;
+  const SCALE = 6;
+  const PX = 7;
+  const PY = 8;
+  T[SCALE] = 1;
   T[GUST] = -1;
   T[INTRO] = 1;
   T[NEXT] = S.every[0] + rnd() * (S.every[1] - S.every[0]);
@@ -107,10 +112,41 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
    */
   function setIntro(k, pet) {
     T[INTRO] = k;
-    const off = (1 - k) * (1 - k) * B.introSlide;
-    branch.mesh.position.x = off;
-    flowers.mesh.position.x = off;
+    T[SLIDE] = (1 - k) * (1 - k) * B.introSlide;
+    place();
     petals.material.uniforms.uFade.value = pet;
+  }
+
+  // Portrait / narrow views see only a central slice of the 16:9 design: the branch (and its
+  // flowers) is scaled down about the design's top-right corner and pinned to the visible
+  // top-right corner; the petals squeeze the design width into the visible width.
+  const corner = designToWorld(1, B.mobile.anchorY, B.D);
+  function place() {
+    const sc = T[SCALE];
+    const x = T[PX] + T[SLIDE];
+    for (const m of [branch.mesh, flowers.mesh]) {
+      m.scale.setScalar(sc);
+      m.position.set(x + corner[0] * (1 - sc), T[PY] + corner[1] * (1 - sc), corner[2] * (1 - sc));
+    }
+  }
+  function layout(camera) {
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    const halfVis = B.D * tan * camera.aspect; // visible half width at the branch depth
+    const halfDes = B.D * TAN * A0; // the design's half width there
+    const k = Math.min(1, halfVis / halfDes);
+    petals.setSqueeze(k);
+    if (k >= 0.999) {
+      T[SCALE] = 1;
+      T[PX] = 0;
+      T[PY] = 0;
+    } else {
+      const sc = Math.min(1, Math.max(B.mobile.minScale, k * B.mobile.scale));
+      T[SCALE] = sc;
+      // after scaling about the corner, move the corner onto the visible top-right edge
+      T[PX] = halfVis - corner[0];
+      T[PY] = -B.D * tan * B.mobile.dropY;
+    }
+    place();
   }
 
   /** adaptQuality step (0, 1, 2): fewer petals on the last step */
@@ -126,6 +162,7 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
     update,
     setLevel,
     setIntro,
+    layout,
     stats: { flowers: flowers.count - flowers.buds, buds: flowers.buds, petals: petals.count, branchTris: branch.mesh.geometry.index.count / 3 },
   };
 }

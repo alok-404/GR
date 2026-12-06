@@ -92,8 +92,31 @@ export function navIndicatorSvg() {
 <path transform="scale(6.2,6.6)" d="${STAR_D}" fill="${INK}"/></svg>`;
 }
 
+// M7: thin ink-brush rule under the section headings (drawn on reveal) — one dry stroke
+export function brushRuleSymbol() {
+  const W = 240;
+  const path = (t) => [6 + t * (W - 12), 7 + Math.sin(t * 3.1) * 1.2 - t * 1.5];
+  const polys = bristleStroke(path, {
+    width: 5.2, bristles: 11, steps: 44, dryStart: 0.35, dryAmount: 0.85, seed: 41, roughness: 0.25,
+    profile: (t) => Math.min(1, t / 0.04) * (1 - 0.75 * Math.max(0, (t - 0.45) / 0.55)),
+  });
+  return `<symbol id="i-brush-rule" viewBox="0 0 ${W} 14"><path fill="${INK}" d="${polysToSvgPath(polys, 1).join("")}"/></symbol>`;
+}
+
+// M7: small seigaiha mound for the cards' corner accent (same scales as the JOIN button)
+export function seigaihaCornerSymbol() {
+  const C = [[44, 9], [56, 13], [32, 18], [48, 21], [20, 27], [36, 29], [52, 30]];
+  const R = 9;
+  let s = '';
+  for (const [x, y] of C) {
+    s += `<circle cx="${x}" cy="${y}" r="${R}" fill="#f4f6f9" stroke="none"/>`;
+    for (let k = 0; k < 4; k++) s += `<circle cx="${x}" cy="${y}" r="${((R * (4 - k)) / 4 - 0.6).toFixed(2)}"/>`;
+  }
+  return `<symbol id="i-seigaiha" viewBox="10 0 56 40"><g fill="none" stroke="#7488aa" stroke-width="0.8">${s}</g></symbol>`;
+}
+
 export const SVG_PARTS = {
-  'sprite': () => `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${starSymbol()}</defs></svg>`,
+  'sprite': () => `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${starSymbol()}${brushRuleSymbol()}${seigaihaCornerSymbol()}</defs></svg>`,
   'enso-logo': ensoLogo,
   'join-button': joinButtonSvg,
   'nav-indicator': navIndicatorSvg,

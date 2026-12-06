@@ -80,6 +80,9 @@ varying vec3 vN;
 varying float vSpur;
 ${GLSL_NOISE}
 void main() {
+  // fully dissolved into the mist (alpha is provably 0: the noisy fade offset below can lower
+  // dd by at most 0.55 × the fade range) or not revealed yet: skip all the shading
+  if (uReveal <= 0.0 || vDrop - 0.55 * (uFade.y - uFade.x) > uFade.y + 0.05) discard;
   vec2 p = vec2(vDesign.x * ${A0.toFixed(5)}, vDesign.y);
   vec3 N = normalize(vN);
   vec3 L = normalize(vec3(-0.6, 0.62, 0.5));          // key light: top-left
@@ -114,10 +117,12 @@ void main() {
   dens += uRim * 0.9 * (1.0 - smoothstep(0.0, rw, vDrop));
 
   // exposed pale rock faces + dark crevices (cliff)
-  float rockMask = uRock * smoothstep(0.015, 0.05, vDrop);
-  float crev = smoothstep(0.72, 0.92, 1.0 - abs(vnoise(vec2(q.x * 30.0, q.y * 13.0) + uSeed) * 2.0 - 1.0)) * smoothstep(0.45, 0.7, vnoise(p * 22.0 + 9.0));
-  dens -= rockMask * 0.34 * smoothstep(0.42, 0.72, fbm3o(p * 7.0 + 4.0)) * (0.5 + 0.5 * lit);   // soft pale rock washes
-  dens += rockMask * crev * 0.45 * smoothstep(0.3, 0.7, fbm3o(p * 9.0 + 1.0));
+  if (uRock > 0.0) { // the cliff only: skip these noise lookups on the other layers
+    float rockMask = uRock * smoothstep(0.015, 0.05, vDrop);
+    float crev = smoothstep(0.72, 0.92, 1.0 - abs(vnoise(vec2(q.x * 30.0, q.y * 13.0) + uSeed) * 2.0 - 1.0)) * smoothstep(0.45, 0.7, vnoise(p * 22.0 + 9.0));
+    dens -= rockMask * 0.34 * smoothstep(0.42, 0.72, fbm3o(p * 7.0 + 4.0)) * (0.5 + 0.5 * lit);   // soft pale rock washes
+    dens += rockMask * crev * 0.45 * smoothstep(0.3, 0.7, fbm3o(p * 9.0 + 1.0));
+  }
 
   // atmospheric: pigment thins toward the misty base
   dens *= mix(1.12, 0.45, smoothstep(0.0, uFade.y, vDrop));

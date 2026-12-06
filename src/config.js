@@ -352,6 +352,10 @@ export const BLOSSOM = {
   twigR: [1.25, 0.55], // cluster twig radius (ref px)
   pedicel: [6, 13], // flower stem length (ref px)
   introSlide: 9, // world units the branch slides in from the right during the intro reveal
+  // portrait / narrow views: the branch shrinks (scale = visible share × scale, at least
+  // minScale) about the design's top-right corner (at anchorY), pinned to the visible top-right
+  // corner and lowered by dropY (× half height) to clear the header
+  mobile: { scale: 2.3, minScale: 0.5, anchorY: 0.0, dropY: 0.12 },
   sway: { px: 4.5, gustPx: 13, gustDir: [-0.55, -0.83], every: [8, 12], dur: 3.4, release: [4, 8] },
   colors: {
     bark: '#3A4560', barkDark: '#1C2334', barkLit: '#7C89A6', lichen: '#AEB9CC',

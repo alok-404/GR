@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { initNav } from './ui/nav.js';
 import { createIntro } from './intro/intro.js';
+import { initCursor } from './ui/cursor.js';
 
 // HTML/CSS UI is already painted; wire small behaviours synchronously (tiny).
 initNav();
@@ -10,6 +11,11 @@ initNav();
 if (import.meta.env.DEV) {
   import('./dev/onion.js').then((m) => m.initOnion());
 }
+
+// Custom ink cursor (fine pointers only) and, lazily, the site layer: section reveals, Lenis,
+// cloud-wipe jumps (it shares the GSAP chunk with the intro's reveal).
+initCursor();
+import('./ui/site.js').then((m) => m.initSite());
 
 // The cloud curtain (loading screen) starts at once: CSS clouds are already on screen, the
 // tiny WebGL cloud shader takes over, and the loader follows the real loading progress.

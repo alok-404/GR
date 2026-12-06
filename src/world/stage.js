@@ -131,7 +131,7 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
     if (!katana) return;
     katana.group.visible = ribbons.group.visible = slotOn;
     if (!slotOn) return;
-    katana.layout(r, camera, W, H);
+    katana.layout(r, heroCam, W, H);
     kPxToWorld = (2 * KATANA.depth * Math.tan((camera.fov * Math.PI) / 360)) / H;
     cssPerRef = r.width / slotRefW;
     ribbonsRelayout = true;
@@ -164,17 +164,37 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
   let revealT = 0;
   const REVEAL_S = 0.4;
   const PREWARM_SLICE = 24; // sub-steps per frame (≈ 3 ms at the high level)
-  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, blossom, title, intro, load, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
+  const world = { renderer, scene, camera, post, quality, mountains, fog, enso, pagoda, blossom, title, intro, load, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
   const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 50));
   let heroResolve;
   world.heroReady = new Promise((res) => (heroResolve = res));
+  // The hero renders in its own transparent canvas above the HTML header (z 11), so the compact
+  // frosted header bar can cover the scrolling content and the katana still shows on top of it.
+  // Its camera mirrors the world camera's projection; the hero lives in camera space anyway.
+  let heroRenderer = null;
+  let heroScene = null;
+  const heroCam = new THREE.PerspectiveCamera(camera.fov, camera.aspect, camera.near, camera.far);
+  const heroCanvas = document.getElementById('hero-gl');
+  function syncHeroCam() {
+    heroCam.fov = camera.fov;
+    heroCam.aspect = camera.aspect;
+    heroCam.updateProjectionMatrix();
+  }
   function buildHero() {
     hero = 'building';
-    katana = createKatana({ quality, renderer, reveal: 0 });
+    if (heroCanvas) {
+      heroRenderer = new THREE.WebGLRenderer({ canvas: heroCanvas, alpha: true, antialias: quality !== 'low', premultipliedAlpha: true, stencil: false, powerPreference: 'high-performance' });
+      heroRenderer.setClearColor(0x000000, 0);
+      heroRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      heroScene = new THREE.Scene();
+      heroScene.add(heroCam);
+      sizeBuffers();
+    }
+    katana = createKatana({ quality, renderer: heroRenderer || renderer, reveal: 0 });
     ribbons = createRibbons({ quality, cssPerRefPx: () => cssPerRef });
     // a lower tier or an adaptQuality step taken before the build already chose a level
     applyRibbonLevel();
-    camera.add(katana.group, ribbons.group);
+    (heroScene ? heroCam : camera).add(katana.group, ribbons.group);
     world.katana = katana;
     world.ribbons = ribbons;
     layoutKatana();
@@ -202,7 +222,7 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
       ribbons.setOpacity(0);
       hero = 'warming';
     };
-    post.compileAsync(scene, camera).then(done, done);
+    (heroRenderer ? heroRenderer.compileAsync(heroScene, heroCam) : post.compileAsync(scene, camera)).then(done, done);
   }
 
   // ---- camera rig: mouse parallax + scroll dolly ---------------------------
@@ -244,6 +264,10 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
     renderer.setPixelRatio(dpr);
     renderer.setSize(W, H, false);
     post.setSize(W, H);
+    if (heroRenderer) {
+      heroRenderer.setPixelRatio(dpr);
+      heroRenderer.setSize(W, H, false);
+    }
   }
   // Viewport change. The cloth simulates in reference px, so a new scale needs no re-sim:
   // the running ribbons are carried rigidly to the new knot (ribbons.relayout on the next
@@ -261,7 +285,9 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
     // is revealed vertically instead of cropping the cliff and pagoda)
     camera.fov = a < A0 && a >= 1.15 ? Math.min(34, (2 * Math.atan((TAN * A0) / a) * 180) / Math.PI) : CAMERA.fov;
     camera.updateProjectionMatrix();
+    syncHeroCam();
     title.layout(camera);
+    blossom.layout(camera);
     onScroll();
     layoutKatana();
   }
@@ -375,7 +401,14 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
   }
   if (introLive) applyIntro();
   let frames = 0;
+  // Reading the content (hero scrolled out of view): the pale, misty background only needs
+  // about half the frame rate; skipped frames fold their time into the next one.
+  let heroOff = false;
+  let skip = 0;
+  const heroEl = document.querySelector('.hero');
+  if (heroEl && 'IntersectionObserver' in window) new IntersectionObserver((e) => (heroOff = !e[0].isIntersecting)).observe(heroEl);
   function frame(ts) {
+    if (heroOff && (++skip & 1)) return;
     timer.update(ts);
     const rawDt = timer.getDelta(); // real frame time (scroll velocity)
     const dt = Math.min(rawDt, 0.05);
@@ -393,7 +426,15 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
       applyIntro();
     }
     camera.rotation.set(mouse.y * 0.004, -mouse.x * 0.006, 0);
-    mountains.setPale(Math.min(0.85, Math.max(0, (s - 0.15) * 0.8)));
+    // scrolling into the content: the whole world pales into misty paper together (pines and
+    // the pagoda too, or they would float in the mist), and the title fades away
+    const pale = Math.min(0.85, Math.max(0, (s - 0.15) * 0.8));
+    mountains.setPale(pale);
+    cliffPines.material.uniforms.uPale.value = pale;
+    pagoda.material.uniforms.uPale.value = pale;
+    pagoda.pines.material.uniforms.uPale.value = pale;
+    title.material.uniforms.uAlpha.value = 1 - sstep(0.06, 0.38, s);
+    title.mesh.visible = title.started && title.material.uniforms.uAlpha.value > 0.002;
 
     sky.update(t, camera.aspect);
     fog.update(t);
@@ -413,6 +454,7 @@ export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
     updateHero(dt, rawDt);
 
     post.render(dt, t);
+    if (heroRenderer && hero !== 'building' && hero !== 'idle') heroRenderer.render(heroScene, heroCam);
     load.frames = frames + 1;
     // the hero is built once the first world frame is on screen
     if (++frames === 1) {
