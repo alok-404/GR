@@ -178,7 +178,13 @@ function menukiRelief(x, y) {
 //   fade: length (px) over which the windows emerge, nodule by nodule.
 // Also returns the window centres (u, px) so a menuki can be centred in one.
 // ---------------------------------------------------------------------------
-export function makeWrapMaps({ w = 256, h = 128, ss = 2, len, circ, diamonds = 10, cordHalf = 0.19, bandC = 0.9, bandH = 3.2, fade = 17, menuki = [], seed = 11 }) {
+// The visible marks follow the reference's hishimaki as painted: a row of crisp white X /
+// bow-tie marks (one per pitch) on the upper face. Each mark is a tall lens-shaped core plus
+// two upper arms that reach armReach × pitch out at markTop (a dark notch is left between
+// neighbours' arm tips) and a grey half-tone bridge at mid height; between marks that leaves two dark
+// crossing knots (above and below the bridge), and everything below markBottom is solid cord. Distances in px on the wrap surface
+// (u along the handle, s around it; centre bandC px above the front centre line).
+export function makeWrapMaps({ w = 256, h = 128, ss = 2, len, circ, diamonds = 10, cordHalf = 0.19, bandC = 0.9, bandH = 3.2, markTop = 3.3, markBottom = 2.9, armHalf = 0.75, armReach = 0.5, coreHalf = 1.2, fade = 17, menuki = [], seed = 11 }) {
   const p = len / diamonds;
   const lim = 0.5 - cordHalf; // window half extent in lattice units
   const k = (lim * p) / bandH; // cord slope: a diamond spans ±bandH around the band centre
@@ -194,10 +200,19 @@ export function makeWrapMaps({ w = 256, h = 128, ss = 2, len, circ, diamonds = 1
     const dd = ds - bandC;
     const a = (u - k * dd) / p;
     const b = (u + k * dd) / p;
-    const n = Math.floor((a + b) / 2);
-    const ea = Math.abs(a - n - 0.5);
-    const eb = Math.abs(b - n - 0.5);
-    const win = (lim - Math.max(ea, eb)) * p; // > 0 inside the window (≈ px to its cord edge)
+    // X mark: signed distance (px, > 0 inside) to the nearest mark of this pitch cell
+    const xl = u - (Math.floor(u / p) + 0.5) * p;
+    const yb = dd >= 0 ? markTop : markBottom;
+    const vy = Math.min(markTop - dd, dd + markBottom); // vertical bound
+    const m = markTop / (armReach * p); // upper arms end armReach × pitch from the centre (top edge)
+    const ml = Math.hypot(1, m);
+    // upper arms only (the lower half of the mark is the narrowing core); a faint mid-height
+    // bridge joins neighbouring marks between their two dark crossing knots
+    const arm = dd > 0 ? armHalf - Math.min(Math.abs(dd - m * xl), Math.abs(dd + m * xl)) / ml : -1;
+    const core = coreHalf * Math.max(0, 1 - (dd / yb) * (dd / yb)) - Math.abs(xl);
+    const bridge = 0.45 - Math.abs(dd + 0.15);
+    const win = Math.min(vy, Math.max(arm, core, bridge));
+    const dim = bridge > Math.max(arm, core) ? 0.55 : 1; // the bridge is a grey half-tone
     const band = 1 - smooth(bandH * 0.9, bandH * 1.5, Math.abs(dd)); // the upper face (windows' rows)
     // emerging windows near the lacquer: nodules appear one by one along the first diamonds
     const emerge = smooth(fade * 0.3, fade, u);
@@ -208,7 +223,7 @@ export function makeWrapMaps({ w = 256, h = 128, ss = 2, len, circ, diamonds = 1
         const ao = smooth(0.0, 0.3, win);
         const nd = Math.max(0, 1 - (c[0] / 0.42) * (c[0] / 0.42));
         let height = -0.1 + 0.1 * Math.sqrt(nd);
-        const lum = mix(212, 246, 0.25 + 0.75 * Math.sqrt(nd)) * mix(0.7, 1, ao);
+        const lum = mix(212, 246, 0.25 + 0.75 * Math.sqrt(nd)) * mix(0.7, 1, ao) * dim;
         let cr = lum * 0.965;
         let cg = lum * 0.98;
         let cb = lum;
@@ -261,7 +276,7 @@ export function makeWrapMaps({ w = 256, h = 128, ss = 2, len, circ, diamonds = 1
     // sparse pale speckles in the fade-in zone (the reference's dotted start of the wrap)
     if (emerge < 1) {
       const c = spk(u / 0.75, s / 0.75);
-      const dens = 0.4 * smooth(0, fade * 0.6, u) * (1 - emerge) * band;
+      const dens = 0.6 * smooth(0, fade * 0.6, u) * (1 - emerge) * band;
       if (c[1] < dens && c[0] < 0.3) {
         const t = 1 - c[0] / 0.3;
         cr = mix(cr, 168, t);

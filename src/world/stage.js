@@ -35,7 +35,13 @@ export function startWorld(canvas) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(CAMERA.fov, innerWidth / innerHeight, 1, 3000);
+  // ONE viewport size for everything drawn in the canvas: renderer, composer, camera aspect,
+  // katana layout and the ribbon pointer mapping. #world is 100vw wide (CSS), the same box the
+  // UI's --u unit is measured in, so the 3D katana stays aligned with the HTML slot even when a
+  // classic scrollbar is showing (innerWidth includes it, the ICB does not).
+  let W = canvas.clientWidth || innerWidth;
+  let H = canvas.clientHeight || innerHeight;
+  const camera = new THREE.PerspectiveCamera(CAMERA.fov, W / H, 1, 3000);
 
   // ---- world content -------------------------------------------------------
   const sky = createSky();
@@ -71,26 +77,30 @@ export function startWorld(canvas) {
   // Both live in CAMERA SPACE, so the world rig (parallax, scroll dolly) never moves them on
   // screen: they stay pinned to the HTML slot .logo-katana. They render in the transparent
   // list after the whole world (renderOrder 1000/1001), so mountains and fog cannot cover them.
+  // They are built AFTER the first world frame (idle callback), their shaders compiled with
+  // compileAsync, the cloth pre-warmed in slices, and only then faded in (see buildHero).
   scene.add(camera);
-  const katana = createKatana({ quality, renderer });
-  let cssPerRef = innerWidth / REF.w; // CSS px per reference px, measured from the slot on layout
-  const ribbons = createRibbons({ quality, cssPerRefPx: () => cssPerRef });
-  camera.add(katana.group, ribbons.group);
-
+  const updaters = []; // later milestones attach per-frame layers via world.add()
+  let katana = null;
+  let ribbons = null;
+  let cssPerRef = W / REF.w; // CSS px per reference px, measured from the slot on layout
   const header = document.getElementById('site-header');
   const slot = document.querySelector('.logo-katana');
   const slotRefW = KATANA.refRect.x1 - KATANA.refRect.x0;
   let kPxToWorld = 0.01; // camera units per CSS px at the katana depth
-  let ribbonsReset = true; // re-lay + pre-warm the cloth on the next frame
+  let ribbonsRelayout = false; // carry the running cloth to the new layout on the next frame
+  let slotOn = false;
   // Reads the slot rect: only on start, resize, font load and header class changes.
   function layoutKatana() {
     const r = slot ? slot.getBoundingClientRect() : null;
-    const on = !!r && r.width > 0 && r.height > 0;
-    katana.group.visible = ribbons.group.visible = on;
-    if (!on) return;
-    katana.layout(r, camera);
-    kPxToWorld = (2 * KATANA.depth * Math.tan((camera.fov * Math.PI) / 360)) / innerHeight;
+    slotOn = !!r && r.width > 0 && r.height > 0;
+    if (!katana) return;
+    katana.group.visible = ribbons.group.visible = slotOn;
+    if (!slotOn) return;
+    katana.layout(r, camera, W, H);
+    kPxToWorld = (2 * KATANA.depth * Math.tan((camera.fov * Math.PI) / 360)) / H;
     cssPerRef = r.width / slotRefW;
+    ribbonsRelayout = true;
   }
   if (header) {
     new MutationObserver(layoutKatana).observe(header, { attributes: true, attributeFilter: ['class'] });
@@ -100,7 +110,7 @@ export function startWorld(canvas) {
   document.fonts?.ready.then(layoutKatana);
 
   // one reusable frame object for katana.update / ribbons.update (no per-frame allocations)
-  const kFrame = { t: 0, dt: 0, pointer: { x: 0, y: 0, inside: false }, scrollVel: 0, reduced, camera };
+  const kFrame = { t: 0, dt: 0, pointer: { x: 0, y: 0, inside: false }, scrollVel: 0, reduced, camera, vw: W, vh: H };
   const kPtr = kFrame.pointer;
   const kAnchor = new THREE.Vector3();
   const kAxis = new THREE.Vector3();
@@ -111,6 +121,52 @@ export function startWorld(canvas) {
     katana.getBladeAxis(kAxis);
     const iz = kAxis.z / -kAnchor.z;
     kAxis.set(kAxis.x + kAnchor.x * iz, kAxis.y + kAnchor.y * iz, 0).normalize();
+  }
+
+  // Hero lifecycle: 'idle' → 'building' (createKatana/createRibbons + compileAsync) →
+  // 'warming' (cloth pre-warm in slices, invisible) → 'reveal' (fade-in) → 'shown'.
+  let hero = 'idle';
+  let revealT = 0;
+  const REVEAL_S = 0.4;
+  const PREWARM_SLICE = 24; // sub-steps per frame (≈ 3 ms at the high level)
+  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 50));
+  let heroResolve;
+  world.heroReady = new Promise((res) => (heroResolve = res));
+  function buildHero() {
+    hero = 'building';
+    katana = createKatana({ quality, renderer, reveal: 0 });
+    ribbons = createRibbons({ quality, cssPerRefPx: () => cssPerRef });
+    // a lower tier or an adaptQuality step taken before the build already chose a level
+    applyRibbonLevel();
+    camera.add(katana.group, ribbons.group);
+    world.katana = katana;
+    world.ribbons = ribbons;
+    layoutKatana();
+    readKnot();
+    if (reduced) {
+      // reduced motion: the settled opening pose at once, no fade
+      ribbons.reset(kAnchor, kAxis, kPxToWorld);
+      katana.setReveal(1);
+      ribbons.setOpacity(1);
+      hero = 'shown';
+      ribbonsRelayout = false;
+      heroResolve();
+      return;
+    }
+    ribbons.reset(kAnchor, kAxis, kPxToWorld, { prewarm: false });
+    ribbonsRelayout = false;
+    // compile every program while still invisible (visible but transparent, so the
+    // renderer's traversal includes them), then start the sliced pre-warm
+    katana.setReveal(0.002);
+    ribbons.setOpacity(0.002);
+    const done = () => {
+      if (hero !== 'building') return;
+      katana.setReveal(0);
+      ribbons.setOpacity(0);
+      hero = 'warming';
+    };
+    post.compileAsync(scene, camera).then(done, done);
   }
 
   // ---- camera rig: mouse parallax + scroll dolly ---------------------------
@@ -126,8 +182,8 @@ export function startWorld(canvas) {
       kPtr.y = e.clientY;
       kPtr.inside = true;
       if (reduced) return;
-      mouse.tx = (e.clientX / innerWidth) * 2 - 1;
-      mouse.ty = (e.clientY / innerHeight) * 2 - 1;
+      mouse.tx = (e.clientX / W) * 2 - 1;
+      mouse.ty = (e.clientY / H) * 2 - 1;
     },
     { passive: true },
   );
@@ -140,38 +196,50 @@ export function startWorld(canvas) {
   let lastScrollPos = scrollPos;
   const onScroll = () => {
     scrollPos = scrollY;
-    scrollK = scrollPos / Math.max(1, innerHeight);
+    scrollK = scrollPos / Math.max(1, H);
   };
   addEventListener('scroll', onScroll, { passive: true });
-  onScroll();
 
   // ---- sizing / dynamic quality --------------------------------------------
   let resScale = 1;
-  let lastW = 0;
-  let lastH = 0;
-  function resize() {
+  // drawing-buffer size only (adaptQuality resolution steps keep the layout and the cloth)
+  function sizeBuffers() {
     const dpr = Math.min(devicePixelRatio || 1, QUALITY.maxDPR) * resScale;
     renderer.setPixelRatio(dpr);
-    renderer.setSize(innerWidth, innerHeight, false);
-    post.setSize(innerWidth, innerHeight);
-    const a = innerWidth / innerHeight;
+    renderer.setSize(W, H, false);
+    post.setSize(W, H);
+  }
+  // Viewport change. The cloth simulates in reference px, so a new scale needs no re-sim:
+  // the running ribbons are carried rigidly to the new knot (ribbons.relayout on the next
+  // frame), with no pre-warm and no snap back to the opening pose. That covers height-only
+  // changes (mobile URL bar), drag-resizes and width changes alike.
+  function resize() {
+    W = canvas.clientWidth || innerWidth;
+    H = canvas.clientHeight || innerHeight;
+    kFrame.vw = W;
+    kFrame.vh = H;
+    sizeBuffers();
+    const a = W / H;
     camera.aspect = a;
     // between 1.15:1 and 16:9 keep the full design width visible (more sky/fog
     // is revealed vertically instead of cropping the cliff and pagoda)
     camera.fov = a < A0 && a >= 1.15 ? Math.min(34, (2 * Math.atan((TAN * A0) / a) * 180) / Math.PI) : CAMERA.fov;
     camera.updateProjectionMatrix();
+    onScroll();
     layoutKatana();
-    // a new viewport re-lays the ribbons (coalesced to one reset per frame); a resolution
-    // step from adaptQuality keeps the running cloth
-    if (innerWidth !== lastW || innerHeight !== lastH) ribbonsReset = true;
-    lastW = innerWidth;
-    lastH = innerHeight;
   }
   resize();
   addEventListener('resize', resize);
 
-  let slowTime = 0;
+  // ribbon simulation level per adaptQuality step (never raises a lower tier's level)
+  const RIBBON_STEPS = [null, { segments: 18, iterations: 6 }, { segments: 12, iterations: 4, hz: 60 }];
   let step = 0;
+  function applyRibbonLevel() {
+    const L = RIBBON_STEPS[step];
+    if (!ribbons || !L) return;
+    ribbons.setLevel({ ...L, segments: Math.min(L.segments, ribbons.segments) });
+  }
+  let slowTime = 0;
   function adaptQuality(dt) {
     if (dt > QUALITY.frameBudgetMs / 1000) slowTime += dt;
     else slowTime = Math.max(0, slowTime - dt * 0.5);
@@ -180,13 +248,12 @@ export function startWorld(canvas) {
       slowTime = 0;
       resScale = QUALITY.resolutionSteps[step];
       fog.setOctaves(step >= 2 ? 2 : 3);
-      resize();
+      applyRibbonLevel();
+      sizeBuffers();
     }
   }
 
   // ---- loop ----------------------------------------------------------------
-  const updaters = [];
-  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, katana, ribbons, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn) };
   const timer = new THREE.Timer();
   timer.connect?.(document);
   let running = true;
@@ -195,7 +262,44 @@ export function startWorld(canvas) {
     renderer.setAnimationLoop(running ? frame : null);
   });
 
+  function updateHero(dt, rawDt) {
+    if (hero === 'idle' || hero === 'building') return;
+    kFrame.t = timer.getElapsed();
+    kFrame.dt = dt;
+    if (rawDt > 0) {
+      // px/s over the real frame time, smoothed (scroll events are bursty)
+      const v = (scrollPos - lastScrollPos) / rawDt;
+      kFrame.scrollVel += (v - kFrame.scrollVel) * (1 - Math.exp(-Math.min(rawDt, 0.25) * 8));
+    }
+    lastScrollPos = scrollPos;
+    katana.update(kFrame);
+    readKnot();
+    if (ribbonsRelayout) {
+      ribbons.relayout(kAnchor, kAxis, kPxToWorld);
+      ribbonsRelayout = false;
+    }
+    if (hero === 'warming') {
+      // the cloth settles in bounded slices while the knot holds still (invisible)
+      if (ribbons.settle(PREWARM_SLICE) > 0) return;
+      hero = 'reveal';
+      revealT = 0;
+    }
+    ribbons.update(kFrame, kAnchor, kAxis, kPxToWorld);
+    if (hero === 'reveal') {
+      revealT += dt;
+      const x = Math.min(1, revealT / REVEAL_S);
+      const e = x * x * (3 - 2 * x);
+      katana.setReveal(e);
+      ribbons.setOpacity(e);
+      if (x >= 1) {
+        hero = 'shown';
+        heroResolve();
+      }
+    }
+  }
+
   const allTimed = [cliffPines.material, pagoda.pines.material, ...treeMarks.map((t) => t.material)];
+  let frames = 0;
   function frame(ts) {
     timer.update(ts);
     const rawDt = timer.getDelta(); // real frame time (scroll velocity)
@@ -216,27 +320,12 @@ export function startWorld(canvas) {
     for (const fn of updaters) fn(t, dt);
 
     // katana: levitation, parallax, glint; then the ribbons pinned to its knot
-    kFrame.t = timer.getElapsed();
-    kFrame.dt = dt;
-    if (rawDt > 0) {
-      // px/s over the real frame time, smoothed (scroll events are bursty)
-      const v = (scrollPos - lastScrollPos) / rawDt;
-      kFrame.scrollVel += (v - kFrame.scrollVel) * (1 - Math.exp(-Math.min(rawDt, 0.25) * 8));
-    }
-    lastScrollPos = scrollPos;
-    if (ribbonsReset) {
-      // re-lay the cloth while the katana still sits in its laid-out rest pose (layout() just
-      // ran), so it always opens on the tuned pose whatever the levitation phase
-      readKnot();
-      ribbons.reset(kAnchor, kAxis, kPxToWorld);
-      ribbonsReset = false;
-    }
-    katana.update(kFrame);
-    readKnot();
-    ribbons.update(kFrame, kAnchor, kAxis, kPxToWorld);
+    updateHero(dt, rawDt);
 
     post.render(dt, t);
-    if (!reduced && !noAdapt) adaptQuality(dt);
+    // the hero is built once the first world frame is on screen
+    if (++frames === 1) idle(buildHero);
+    if (!reduced && !noAdapt && hero !== 'building') adaptQuality(dt);
   }
   renderer.setAnimationLoop(frame);
   if (import.meta.env.DEV) window.__world = world;

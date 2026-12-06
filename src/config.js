@@ -207,11 +207,12 @@ export const KATANA = {
     blade: [164, 245], // ref 207–288
   },
   handle: { ry: 5.3, rz: 4.4 },
-  // hishimaki wrap texture: one band of white diamond windows on the upper face (centre bandC px
-  // above the front centre line, half height bandH px), dark cords elsewhere; cordHalf = cord
-  // half width at the crossings (× pitch); fade = px over which the windows emerge (speckled);
-  // menuki: length (px) and how far the wrap swells over it (× radius)
-  wrap: { diamonds: 10, cordHalf: 0.2, bandC: 0.9, bandH: 3.2, fade: 17, menukiLen: 7, menukiBulge: 0.12 },
+  // hishimaki wrap texture: one row of `diamonds` white X / bow-tie marks on the upper face
+  // (centre bandC px above the front centre line; the X spans markTop px up, markBottom px down;
+  // arm / core half widths in px; the upper arms end armReach × pitch out), dark cords elsewhere (cords cross through a band of half
+  // height bandH; cordHalf = cord half width × pitch); fade = px over which the marks emerge
+  // (speckled); menuki: length (px) and how far the wrap swells over it (× radius)
+  wrap: { diamonds: 11, cordHalf: 0.2, bandC: 1.5, bandH: 3.2, markTop: 3.0, markBottom: 3.4, armHalf: 0.4, armReach: 0.36, coreHalf: 1.4, fade: 17, menukiLen: 7, menukiBulge: 0.12 },
   dots: [12, 18.4, 24.1, 29.9, 35.6, 40.6, 46.3], // raden inlays (model x); the last is a crescent
   menuki: [{ x: 100.4, side: 1 }, { x: 110, side: -1 }], // the front one snaps to a window centre
   tsuba: { ry: 13.8, rz: 12.4, thick: 1.7 },
@@ -226,7 +227,7 @@ export const KATANA = {
   glint: { every: TIMING.glintEveryS, dur: 1.15, amp: 0.85, hoverAmp: 1.7, hoverEvery: 1.9, width: 0.06 },
   colors: {
     lacquer: '#121A2C',
-    silver: '#CDD1D7',
+    silver: '#B4B9C1',
     seppa: '#C9CED6',
     habaki: '#B9BCC1',
     iron: '#FFFFFF',
@@ -239,7 +240,7 @@ export const KATANA = {
     mistUnder: '#C9D3E3',
   },
   // light intensities; *Env = per-part env-map multipliers; rimLift brightens the tsuba rim iron
-  lights: { key: 4.2, rim: 1.0, env: 1.0, silverEnv: 1.9, habakiEnv: 1.6, ironEnv: 0.6, rimLift: 4 },
+  lights: { key: 4.2, rim: 1.0, env: 1.0, silverEnv: 1.15, habakiEnv: 2.4, ironEnv: 0.6, rimLift: 4 },
   mist: { opacity: 0.18 },
   // ribbon tie at the habaki (model x 146.8–164): no cord wraps (the collar shows as engraved
   // dark silver like the reference), only a small dark knot lump [x, y off the centreline, z lift]
@@ -259,14 +260,14 @@ export const RIBBONS = {
   iterations: 8, // constraint relaxation passes per sub-step
   maxFrameDt: 0.1, // longer frames (tab switches, stalls) are clamped
   prewarm: 2.0, // seconds simulated by reset() so the ribbons start settled
-  phase: 123.25, // sim clock at the start of the pre-warm: picks the opening (and reduced-motion) pose (searched with the live knot)
+  phase: 13, // sim clock at the start of the pre-warm: picks the opening (and reduced-motion) pose (dev-only/ribbons-stats.mjs --phases, then chosen by eye)
   damping: 0.01, // velocity loss per sub-step
   // Constraint stiffness per relaxation pass, calibrated at refSegments; bend and twist are
   // rescaled by (N / refSegments)² so a coarser strip (fewer, longer segments) keeps the
   // same physical stiffness. exit = how hard the knot clamps the direction of the first
   // cloth (one reference segment long) as it leaves the knot.
   refSegments: 24,
-  stiffness: { stretch: 1, across: 1, shear: 0.7, bend: 0.25, twist: 0.12, exit: 0.5 },
+  stiffness: { stretch: 1, across: 1, shear: 0.7, bend: 0.25, twist: 0.12, exit: 0.535 },
   drag: { iso: 0.5, normal: 6 }, // 1/s: pull toward the air velocity (all / normal-only)
   // Flutter: the travelling pressure wave of a ribbon in a breeze, applied along the strip
   // normal. len = wavelength along the cloth (px), hz = wave frequency. The push scales
@@ -277,19 +278,24 @@ export const RIBBONS = {
   plane: 3, // 1/s²: weak spring that keeps the ribbons near the katana's plane
   maxSpeed: 1500, // px/s safety clamp
   strainLimit: 0.08, // rail links / widths never leave ±8% of rest (Provot strain limiting)
+  // view-facing bias (ribbons.js writeMesh): a row whose face-on share of the width drops below
+  // this is turned toward the viewer (floor = half of it), so twists read as narrowings, never
+  // hairlines (F4 gate: thin samples < 5%; tuned with dev-only/ribbons-stats.mjs)
+  faceBias: 0.7,
+  faceBiasTail: 0.95, // the frayed tail fans (flare zone) stay nearly face-on: pale fans, not threads (F5)
   // Slow global breeze (trails right and slightly down) with soft periodic gusts.
-  wind: { speed: 60, dirDeg: -8, gust: 0.3, gustPeriod: 9.7 },
+  wind: { speed: 70, dirDeg: -3, gust: 0.3, gustPeriod: 9.7 },
   // Curl-noise turbulence (divergence free), frozen into the air and advected
   // downstream so S-waves travel along the ribbons. len = wavelength (px).
   turb: {
     advect: 22,
-    big: { len: 170, speed: 5, evolve: 0.25 }, // slow billow of the whole ribbon
-    wave: { len: 48, speed: 24, evolve: 0.4 }, // travelling S-waves
+    big: { len: 170, speed: 5.1, evolve: 0.25 }, // slow billow of the whole ribbon
+    wave: { len: 48, speed: 20.8, evolve: 0.4 }, // travelling S-waves
     fine: { len: 20, speed: 8, evolve: 0.9 }, // small eddies → twist
   },
   pointer: { radiusCss: 150, push: 40, follow: 0.25, maxVel: 900 }, // push = air speed (px/s) at the pointer
   scroll: { gust: 1 / 1400, lift: 28, attack: 6, release: 1.5 },
-  colors: { dark: '#22304D', mid: '#8E9DB6', light: '#B4BED0', tail: '#E3E8F0', sheen: '#E3E8F0' },
+  colors: { dark: '#22304D', mid: '#8E9DB6', light: '#B4BED0', tail: '#CDD1D8', sheen: '#E3E8F0' }, // tail: pale, near-neutral (F5)
   light: [-0.45, 0.65, 0.6], // camera space, top-left-front like the world's key light
   // optional cord wraps at the anchor; off on the page: the katana models the tie on its habaki (KATANA.tie)
   knot: { enabled: false, ry: 3.9, rz: 1.7, tube: 0.75, wraps: 2, gap: 1.5 },
@@ -298,12 +304,14 @@ export const RIBBONS = {
   // root's width direction from "up" toward the viewer; exitDeg = direction the cloth leaves
   // the knot (view plane, relative to the axis); pose = initial trailing angle; stops = where
   // the colour ramp reaches mid / light / tail (fraction of length); flutter = optional scale
-  // of the flutter push; taper/taperLen = width at the knot (× width) and fan-out length (px).
+  // of the flutter push; taper/taperLen = width at the knot (× width) and fan-out length (px);
+  // flare/flareLen = the tail fans out to flare × width over the last flareLen of the length;
+  // strands/fray/split = the frayed end: strand count, spread of the cut, length the gaps open over.
   ribbons: [
-    { length: 148, width: 5.6, taper: 0.55, taperLen: 22, gravity: 34, wind: 1.0, exitDeg: -38, root: [1.2, -2.6, 2.6], tiltDeg: 30, pose: -27,
-      stops: [0.6, 0.82, 0.97], fadeStart: 0.8, tailAlpha: 0.6, fray: 0.12, seed: 1.3 },
-    { length: 168, width: 5.2, taper: 0.5, taperLen: 30, gravity: -16, wind: 1.1, exitDeg: -30, root: [0.6, -2.2, -2.8], tiltDeg: -20, pose: -11,
-      stops: [0.2, 0.45, 0.85], fadeStart: 0.7, tailAlpha: 0.45, fray: 0.14, seed: 2.7 },
+    { length: 150, width: 5.6, taper: 0.55, taperLen: 28, gravity: 60, wind: 0.72, exitDeg: -10, root: [1.2, -2.6, 2.6], tiltDeg: 30, pose: -27,
+      stops: [0.5, 0.7, 0.88], fadeStart: 0.8, tailAlpha: 0.8, flare: 2.1, flareLen: 0.25, strands: 3, fray: 0.28, split: 0.3, seed: 1.3 },
+    { length: 158, width: 5.2, taper: 0.5, taperLen: 30, gravity: -2, wind: 1.2, exitDeg: -22, root: [0.6, -2.05, -2.8], tiltDeg: -20, pose: -11,
+      stops: [0.2, 0.45, 0.85], fadeStart: 0.7, tailAlpha: 0.7, flare: 2.1, flareLen: 0.25, strands: 3, fray: 0.28, split: 0.3, seed: 2.7 },
     { length: 124, width: 5.2, taper: 0.55, taperLen: 20, gravity: 24, wind: 1.05, exitDeg: -45, root: [1.6, -3.0, 1.2], tiltDeg: 12, pose: -35, flutter: 0.5,
       stops: [0.3, 0.55, 0.8], fadeStart: 0.62, tailAlpha: 0.35, fray: 0.1, seed: 4.1 },
   ],

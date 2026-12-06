@@ -63,5 +63,22 @@ export function createPost(renderer, scene, camera, { msaa = 4 } = {}) {
     setSize(w, h) {
       composer.setSize(w, h, false);
     },
+    // Compile the scene's programs for the target the RenderPass really draws into (the
+    // composer's linear input buffer): compiling against the canvas would build sRGB-output
+    // variants that are never used, and the real ones would still compile on first draw.
+    // three's compileAsync builds the programs synchronously, then waits for the driver.
+    // Without KHR_parallel_shader_compile, three warns and compiles synchronously anyway: do
+    // that directly (still while the new objects are invisible, behind M6's curtain later).
+    compileAsync(sc, cam) {
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(composer.inputBuffer);
+      try {
+        if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) return renderer.compileAsync(sc, cam);
+        renderer.compile(sc, cam);
+        return Promise.resolve();
+      } finally {
+        renderer.setRenderTarget(prev);
+      }
+    },
   };
 }

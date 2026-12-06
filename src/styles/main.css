@@ -55,8 +55,10 @@ button { font: inherit; color: inherit; }
 
 /* ---------- world canvas ---------- */
 #world {
-  position: fixed; inset: 0;
-  width: 100%; height: 100%;
+  /* 100vw, not 100%: the same box the UI unit --u is measured in, so the 3D katana stays on
+     its HTML slot when a classic scrollbar is visible (stage.js reads the canvas client size) */
+  position: fixed; left: 0; top: 0;
+  width: 100vw; height: 100%;
   display: block; z-index: 0;
   pointer-events: none;
 }

@@ -21,10 +21,12 @@
 //       omitted) at the current knot; returns the sub-steps still pending (0 = settled).
 //   relayout(anchor, axis, pxToWorld)  layout change (resize, header move): the running cloth
 //       follows the new knot rigidly (translation + axis rotation) at the new scale, no re-sim.
-//   update(frame, anchor, axis, pxToWorld)   frame = { dt, pointer:{x,y,inside}, scrollVel, reduced }
+//   update(frame, anchor, axis, pxToWorld)   frame = { dt, pointer:{x,y,inside}, scrollVel, reduced, vw?, vh? }
+//       (vw/vh: CSS size of the canvas box, for the pointer mapping; default innerWidth/innerHeight)
 //       (the sim keeps its own clock, so frame.t is not needed; dt is clamped)
 //   setLevel({ segments, iterations, hz })  change the simulation level at runtime: strips and
 //       buffers are rebuilt once, the current cloth is resampled along its rails (no pop).
+//   setOpacity(v)  fade all ribbons 0..1 (startup reveal); 0 skips the draws
 //   segments / level / pending (getters), dispose()
 //
 // Units: the simulation runs in REFERENCE PIXELS on camera-space axes (x right, y up,
@@ -211,7 +213,7 @@ void main(){
     a *= 1.0 - smoothstep(cut - 0.035, cut, v);
     float open = smoothstep(1.0 - uSplit, 1.0, v);
     float fu = fract(u * k);
-    a *= mix(1.0, smoothstep(0.0, 0.3, min(fu, 1.0 - fu)), open);
+    a *= mix(1.0, smoothstep(0.0, 0.12, min(fu, 1.0 - fu)), open);
   }
   if (a < 0.01) discard;
   gl_FragColor = vec4(col, a);
@@ -270,13 +272,21 @@ function makeStrip(D, spec, N, index, passExp = 1) {
   // the knot cinches the cloth: narrow at the root, fanning out to full width; the last
   // flareLen of the strip flares again into the frayed tail fan (× flare)
   const wr = new Float64Array(n);
+  const tailF = new Float64Array(n); // 0 → 1 over the tail's flare zone (smoothstep)
   const flare = spec.flare ?? 1;
   const flareLen = Math.max(1e-3, spec.flareLen ?? 0.2);
   for (let r = 0; r < n; r++) {
     const x = Math.min(1, (r * seg) / spec.taperLen);
     const f = Math.min(1, Math.max(0, (r / N - (1 - flareLen)) / flareLen));
-    wr[r] = W * (spec.taper + (1 - spec.taper) * x * x * (3 - 2 * x)) * (1 + (flare - 1) * f * f * (3 - 2 * f));
+    tailF[r] = f * f * (3 - 2 * f);
+    wr[r] = W * (spec.taper + (1 - spec.taper) * x * x * (3 - 2 * x)) * (1 + (flare - 1) * tailF[r]);
   }
+  // view-facing bias per row (writeMesh): RIBBONS.faceBias, ramping to faceBiasTail over the
+  // flare zone so the frayed tail fan stays nearly face-on. A typed array: no per-frame boxing.
+  const fb0 = D.faceBias ?? 0;
+  const fbT = Math.max(fb0, D.faceBiasTail ?? fb0);
+  const faceB = new Float64Array(n);
+  for (let r = 0; r < n; r++) faceB[r] = fb0 + (fbT - fb0) * tailF[r];
   const pos = new Float64Array(P * 3);
   const prev = new Float64Array(P * 3);
   const w = new Float32Array(P).fill(1);
@@ -329,6 +339,7 @@ function makeStrip(D, spec, N, index, passExp = 1) {
     seg,
     W,
     wr,
+    faceB,
     reach,
     railRest,
     pos,
@@ -928,13 +939,12 @@ export function createRibbons({ quality = 'high', segments, count, cssPerRefPx, 
   // View-facing bias: a row seen nearly edge-on (its width vector close to the view ray)
   // is turned toward the screen so a twist reads as a narrowing, never a vanishing line.
   // ρ = face-on share of the width (|w·b| / |w⊥t|, b ⟂ tangent and view ray). Below
-  // RIBBONS.faceBias it is remapped smoothly to fb·(½ + ½(ρ/fb)²): identity (C¹) at ρ = fb,
+  // RIBBONS.faceBias (ramping to RIBBONS.faceBiasTail over the tail's flare zone) it is remapped smoothly to fb·(½ + ½(ρ/fb)²): identity (C¹) at ρ = fb,
   // floor fb/2 when exactly edge-on. The sign of each component is kept, so a real twist
   // still flips the face (a short pinch between two rows), just never a long hairline.
   function writeMesh(s, mesh) {
-    const { pos, n, wr } = s;
+    const { pos, n, wr, faceB } = s;
     const S = ST[T_S];
-    const fb = D.faceBias ?? 0;
     const P = mesh.geometry.attributes.position.array;
     const Nn = mesh.geometry.attributes.normal.array;
     const Tt = mesh.geometry.attributes.aTangent.array;
@@ -956,6 +966,7 @@ export function createRibbons({ quality = 'high', segments, count, cssPerRefPx, 
       let wx = pos[o + 3] - pos[o];
       let wy = pos[o + 4] - pos[o + 1];
       let wz = pos[o + 5] - pos[o + 2];
+      const fb = faceB[r]; // ramps up over the tail's flare zone (makeStrip)
       if (fb > 0) {
         // b = t × v (v: view ray to the row centre; the camera is the origin)
         const vl = Math.sqrt(cx * cx + cy * cy + cz * cz) || 1;
@@ -1225,8 +1236,9 @@ export function createRibbons({ quality = 'high', segments, count, cssPerRefPx, 
     const p = frame.pointer;
     const cpr = ST[T_CPR];
     if (p && p.inside && isNum(p.x) && isNum(p.y)) {
-      const W = globalThis.innerWidth || REF.w;
-      const Hh = globalThis.innerHeight || REF.h;
+      // the canvas box (stage passes it; a classic scrollbar can make it differ from innerWidth)
+      const W = frame.vw > 0 ? frame.vw : globalThis.innerWidth || REF.w;
+      const Hh = frame.vh > 0 ? frame.vh : globalThis.innerHeight || REF.h;
       const px = (p.x - W / 2) / cpr;
       const py = (Hh / 2 - p.y) / cpr;
       if (CX[C_PHAD] > 0.5 && dt > 0) {
@@ -1313,6 +1325,16 @@ export function createRibbons({ quality = 'high', segments, count, cssPerRefPx, 
     return true;
   }
 
+  /** Fade all ribbons (0..1); fully hidden skips the draws. */
+  function setOpacity(v) {
+    const o = v <= 0 ? 0 : v >= 1 ? 1 : v;
+    for (const m of meshes) {
+      m.material.uniforms.uOpacity.value = o;
+      m.visible = o > 0.001;
+    }
+    if (knot) knot.group.visible = o > 0.001;
+  }
+
   function dispose() {
     for (const m of meshes) {
       m.geometry.dispose();
@@ -1333,6 +1355,7 @@ export function createRibbons({ quality = 'high', segments, count, cssPerRefPx, 
     relayout,
     update,
     setLevel,
+    setOpacity,
     dispose,
     get segments() {
       return N;
