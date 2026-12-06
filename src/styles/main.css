@@ -92,11 +92,14 @@ button { font: inherit; color: inherit; }
   color: var(--ink);
   white-space: nowrap;
 }
-/* Space the WebGL katana occupies (M3): x 43–287, y 80–100 (ref px). */
+/* Layout anchor for the WebGL katana (M3): the reference katana bbox, x 43–288, y 73–101
+   (ref px); its axis sits 15.5 ref px below the top. stage.js reads this box on layout. */
 .logo-katana {
   position: absolute;
-  left: calc(var(--u) * -5); top: calc(var(--u) * 62);
-  width: calc(var(--u) * 245); height: calc(var(--u) * 22);
+  left: calc(var(--u) * -5); top: calc(var(--u) * 56);
+  width: calc(var(--u) * 245); height: calc(var(--u) * 28);
+  pointer-events: none;
+  visibility: hidden;
 }
 
 .header-divider {

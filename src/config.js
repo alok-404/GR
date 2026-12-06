@@ -184,3 +184,118 @@ export const CLIFF_PINES = [
   [0.104, 0.764, 0.046], [0.128, 0.803, 0.038], [0.152, 0.845, 0.034], [0.204, 0.878, 0.036], [0.24, 0.914, 0.032],
 ];
 export const PAGODA = { x: 0.857, y: 0.556, height: 0.07, D: 328, pines: [[0.828, 0.56, 0.03], [0.842, 0.558, 0.022], [0.876, 0.558, 0.024], [0.89, 0.559, 0.03], [0.905, 0.561, 0.026]] };
+
+// ---------------------------------------------------------------------------
+// M3: HERO KATANA (src/katana/katana.js)
+// Lives in CAMERA SPACE at depth `depth`, pinned to the HTML slot .logo-katana (whose box is
+// refRect, in reference px). Model units = reference px: model x = ref x − 43,
+// model y = 88.5 − ref y (up). Part stations follow the fractions measured on the reference.
+export const KATANA = {
+  depth: 20, // KDEPTH: camera-space distance (world units)
+  refRect: { x0: 43, x1: 288, y0: 73, y1: 101, axis: 15.5 }, // the .logo-katana box (ref px)
+  modelLength: 245, // kashira tip (x 0) → blade tip (x 245)
+  // measured centreline of the reference sword (it arches: rises from the kashira, flat over the
+  // wrap, droops along the blade)
+  centerline: [[0, -3.0], [15, -1.9], [30, -0.8], [45, 0.3], [60, 1.2], [75, 1.75], [95, 2.05], [125, 2.1], [148, 1.85], [164.5, 1.4], [180, 0.6], [197.5, -0.5], [212.5, -1.6], [228, -3.0], [245, -4.7]],
+  parts: {
+    kashira: [0, 8], // ref 43–51
+    lacquer: [8, 75], // ref 51–118 (raden dots + plain urushi)
+    wrap: [75, 131.5], // ref 118–174.5 (hishimaki)
+    fuchi: [131.5, 143], // ref 174.5–186
+    tsuba: 144.9, // plate centre (ref ≈ 188)
+    habaki: [146.8, 164], // ref 190–207
+    blade: [164, 245], // ref 207–288
+  },
+  handle: { ry: 5.3, rz: 4.4 },
+  // hishimaki wrap texture: diamond windows along the wrap, cord half width (× pitch), window reach
+  wrap: { diamonds: 10, cordHalf: 0.12, windowH: 0.62 },
+  dots: [12, 18.4, 24.1, 29.9, 35.6, 40.6, 46.3], // raden inlays (model x); the last is a crescent
+  menuki: [{ x: 97.5, side: 1 }, { x: 110, side: -1 }],
+  tsuba: { ry: 13.8, rz: 12.4, thick: 1.7 },
+  blade: { width0: 10.8, widthY: 9.2, yokote: 0.876, kasane0: 2.4, kasaneY: 1.8, shinogi: 0.6, tipDip: 0.2 },
+  faceDeg: 9, // residual yaw: shows a sliver of the tsuba's blade-side face like the reference
+  viewElevDeg: 6, // residual pitch: + shows a little of the top (mune, lacquer highlight)
+  bob: { px: TIMING.katanaBobPx, hz: TIMING.katanaBobHz },
+  rollDeg: 1.1,
+  parallax: { px: 3, yawDeg: 1.8, pitchDeg: 1.4 },
+  glint: { every: TIMING.glintEveryS, dur: 1.15, amp: 0.85, hoverAmp: 1.7, hoverEvery: 1.9, width: 0.06 },
+  colors: {
+    lacquer: '#121A2C',
+    silver: '#CDD1D7',
+    seppa: '#C9CED6',
+    habaki: '#B3BAC4',
+    steel: '#DFE1E4',
+    glint: '#F1F5FC',
+    sheen: '#AEB6C3',
+    key: '#F2F5FA',
+    rim: '#B4C5E6',
+    mistTop: '#FAFBFD',
+    mistUnder: '#C9D3E3',
+  },
+  lights: { key: 4.2, rim: 1.4, env: 1.0 },
+  mist: { opacity: 0.18 },
+  // ribbon tie over the habaki (model x 146.8–164): crossing cord pairs centred at `cords`,
+  // an end ring and the knot lump [x, y, z lift] the ribbons leave from
+  tie: { color: '#22304D', cords: [149.7, 153.5, 157.3, 161.0], tilt: 2.5, tube: 1.25, ring: 163.0, ringTube: 1.4, knot: [162.4, -1.2, 0.5], knotScale: [2.4, 3.7, 1.8] },
+  renderOrder: 1000,
+};
+
+// ---------------------------------------------------------------------------
+// M3: SILK RIBBONS tied at the habaki (src/katana/ribbons.js)
+// Verlet cloth strips simulated in reference px on camera-space axes.
+// Lengths in ref px, speeds in ref px/s, accelerations in ref px/s².
+export const RIBBONS = {
+  count: 2, // 1..3 ribbons (the first `count` entries of `ribbons`)
+  hz: 120, // fixed simulation rate
+  iterations: 8, // constraint relaxation passes per sub-step
+  maxFrameDt: 0.1, // longer frames (tab switches, stalls) are clamped
+  prewarm: 2.0, // seconds simulated by reset() so the ribbons start settled
+  phase: 123.25, // sim clock at the start of the pre-warm: picks the opening (and reduced-motion) pose (searched with the live knot)
+  damping: 0.01, // velocity loss per sub-step
+  // Constraint stiffness per relaxation pass, calibrated at refSegments; bend and twist are
+  // rescaled by (N / refSegments)² so a coarser strip (fewer, longer segments) keeps the
+  // same physical stiffness. exit = how hard the knot clamps the direction of the first
+  // cloth (one reference segment long) as it leaves the knot.
+  refSegments: 24,
+  stiffness: { stretch: 1, across: 1, shear: 0.7, bend: 0.25, twist: 0.12, exit: 0.5 },
+  drag: { iso: 0.5, normal: 6 }, // 1/s: pull toward the air velocity (all / normal-only)
+  // Flutter: the travelling pressure wave of a ribbon in a breeze, applied along the strip
+  // normal. len = wavelength along the cloth (px), hz = wave frequency. The push scales
+  // with the cloth's tension (∝ length still to come) so the ripple amplitude stays even
+  // along the ribbon; tail = share left at the free end; knot = length (px) over which
+  // it ramps in from the knot (the cinched cloth there cannot flap freely).
+  flutter: { amp: 1500, len: 42, hz: 0.38, tail: 0.15, knot: 0 },
+  plane: 3, // 1/s²: weak spring that keeps the ribbons near the katana's plane
+  maxSpeed: 1500, // px/s safety clamp
+  strainLimit: 0.08, // rail links / widths never leave ±8% of rest (Provot strain limiting)
+  // Slow global breeze (trails right and slightly down) with soft periodic gusts.
+  wind: { speed: 60, dirDeg: -8, gust: 0.3, gustPeriod: 9.7 },
+  // Curl-noise turbulence (divergence free), frozen into the air and advected
+  // downstream so S-waves travel along the ribbons. len = wavelength (px).
+  turb: {
+    advect: 22,
+    big: { len: 170, speed: 5, evolve: 0.25 }, // slow billow of the whole ribbon
+    wave: { len: 48, speed: 24, evolve: 0.4 }, // travelling S-waves
+    fine: { len: 20, speed: 8, evolve: 0.9 }, // small eddies → twist
+  },
+  pointer: { radiusCss: 150, push: 40, follow: 0.25, maxVel: 900 }, // push = air speed (px/s) at the pointer
+  scroll: { gust: 1 / 1400, lift: 28, attack: 6, release: 1.5 },
+  colors: { dark: '#22304D', mid: '#8E9DB6', light: '#B4BED0', tail: '#E3E8F0', sheen: '#E3E8F0' },
+  light: [-0.45, 0.65, 0.6], // camera space, top-left-front like the world's key light
+  // optional cord wraps at the anchor; off on the page: the katana models the tie on its habaki (KATANA.tie)
+  knot: { enabled: false, ry: 3.9, rz: 1.7, tube: 0.75, wraps: 2, gap: 1.5 },
+  renderOrder: 1001,
+  // Per ribbon. root = knot offset [along axis, up, toward camera] (px); tiltDeg turns the
+  // root's width direction from "up" toward the viewer; exitDeg = direction the cloth leaves
+  // the knot (view plane, relative to the axis); pose = initial trailing angle; stops = where
+  // the colour ramp reaches mid / light / tail (fraction of length); flutter = optional scale
+  // of the flutter push; taper/taperLen = width at the knot (× width) and fan-out length (px).
+  ribbons: [
+    { length: 148, width: 5.6, taper: 0.55, taperLen: 22, gravity: 34, wind: 1.0, exitDeg: -38, root: [1.2, -2.6, 2.6], tiltDeg: 30, pose: -27,
+      stops: [0.6, 0.82, 0.97], fadeStart: 0.8, tailAlpha: 0.6, fray: 0.12, seed: 1.3 },
+    { length: 168, width: 5.2, taper: 0.5, taperLen: 30, gravity: -16, wind: 1.1, exitDeg: -30, root: [0.6, -2.2, -2.8], tiltDeg: -20, pose: -11,
+      stops: [0.2, 0.45, 0.85], fadeStart: 0.7, tailAlpha: 0.45, fray: 0.14, seed: 2.7 },
+    { length: 124, width: 5.2, taper: 0.55, taperLen: 20, gravity: 24, wind: 1.05, exitDeg: -45, root: [1.6, -3.0, 1.2], tiltDeg: 12, pose: -35, flutter: 0.5,
+      stops: [0.3, 0.55, 0.8], fadeStart: 0.62, tailAlpha: 0.35, fray: 0.1, seed: 4.1 },
+  ],
+};
