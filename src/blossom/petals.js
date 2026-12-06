@@ -36,12 +36,13 @@ void main(){
 
 const FRAG = /* glsl */ `
 uniform vec3 uBase, uMid, uTip, uSky, uL;
+uniform float uFade;
 varying vec2 vUv; varying vec3 vN; varying vec3 vView; varying float vBlur, vAlpha, vFade;
 ${PETAL_GLSL}
 void main(){
   float d = petalSdf(vUv, 0.06); // a shallower notch than the flowers': small petals read as ovals
   float w = max(fwidth(d) * 0.75, vBlur);
-  float a = smoothstep(-w, w, d) * vAlpha;
+  float a = smoothstep(-w, w, d) * vAlpha * uFade;
   if (a < 0.004) discard;
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
@@ -115,6 +116,7 @@ export function createPetals({ quality = 'high', reduced = false, cssPerRef = ()
       uTip: { value: new THREE.Color(P.colors.tip) },
       uSky: { value: new THREE.Color(PALETTE.paper) },
       uL: { value: new THREE.Vector3(-0.45, 0.65, 0.6).normalize() },
+      uFade: { value: 1 }, // global fade (intro)
     },
     side: THREE.DoubleSide,
     transparent: true,

@@ -351,6 +351,7 @@ export const BLOSSOM = {
   sprigs: { spacing: 44, len: [6, 13] }, // short bare twigs along the branches (ref px)
   twigR: [1.25, 0.55], // cluster twig radius (ref px)
   pedicel: [6, 13], // flower stem length (ref px)
+  introSlide: 9, // world units the branch slides in from the right during the intro reveal
   sway: { px: 4.5, gustPx: 13, gustDir: [-0.55, -0.83], every: [8, 12], dur: 3.4, release: [4, 8] },
   colors: {
     bark: '#3A4560', barkDark: '#1C2334', barkLit: '#7C89A6', lichen: '#AEB9CC',
@@ -453,4 +454,17 @@ export const TITLE = {
   reducedCrossfadeMs: 600,
   ease: [0.22, 1, 0.36, 1],
   ink: '#1B2A47',
+};
+
+// ---------------------------------------------------------------------------
+// M6: INTRO (src/intro/). The cloud curtain is the loading screen; the reveal timeline then
+// brings the scene in (brief §7). Times in ms.
+export const INTRO = {
+  minMs: 2200, // the curtain stays at least this long
+  maxMs: 8000, // …and at most about this long (then: medium quality, reveal anyway)
+  settleFrames: 8, // frames rendered after everything has loaded, before the reveal
+  revealMs: 3800,
+  repeatFadeMs: 1000, // repeat visit in the session: mist fade only
+  reducedFadeMs: 600, // prefers-reduced-motion: crossfade only
+  navStaggerMs: 80,
 };

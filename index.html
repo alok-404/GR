@@ -6,12 +6,38 @@
     <title>GREVIX</title>
     <meta name="description" content="GREVIX — a community of makers. Projects, events and stories." />
     <meta name="theme-color" content="#F3F5F8" />
+    <script>
+      // Before first paint: hold the hero UI for the intro reveal (M6). A repeat visit in this
+      // session gets the short mist fade instead of the full curtain.
+      (function (d) {
+        var c = d.documentElement.classList;
+        if (/[?&]nointro(&|$)/.test(location.search)) return; // QA: no intro at all
+        c.add('intro');
+        try { if (sessionStorage.getItem('grevix-intro')) c.add('intro-repeat'); } catch (e) {}
+      })(document);
+    </script>
   </head>
   <body>
     <!--svg:sprite-->
     <a class="skip-link" href="#main">Skip to content</a>
 
     <canvas id="world" aria-hidden="true" tabindex="-1"></canvas>
+
+    <!-- M6: the cloud curtain is the loading screen. Painted by CSS on first paint, animated by
+         src/intro/clouds.js; the ensō ring draws itself with the real loading progress. -->
+    <div class="curtain" id="curtain" aria-hidden="true">
+      <canvas class="curtain-gl"></canvas>
+      <div class="curtain-loader">
+        <svg class="curtain-enso" viewBox="0 0 100 100" focusable="false">
+          <path class="ce-ghost" d="M64 14 A38 38 0 1 1 31 18" />
+          <path class="ce-ink ce-1" pathLength="1" d="M64 14 A38 38 0 1 1 31 18" />
+          <path class="ce-ink ce-2" pathLength="1" d="M63.6 15.6 A36.6 36.6 0 1 1 31.8 19.4" />
+          <path class="ce-ink ce-3" pathLength="1" d="M64.6 12.4 A39.4 39.4 0 1 1 30.3 16.7" />
+        </svg>
+        <svg class="curtain-star" focusable="false"><use href="#i-star" /></svg>
+        <span class="curtain-word">GREVIX</span>
+      </div>
+    </div>
 
     <header class="site-header" id="site-header">
       <a class="logo" href="#home" aria-label="GREVIX — home">

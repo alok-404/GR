@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAMERA, QUALITY, CLIFF_PINES, KATANA, REF } from '../config.js';
+import { CAMERA, QUALITY, CLIFF_PINES, KATANA, REF, PAGODA } from '../config.js';
 import { createSky } from './sky.js';
 import { createMountains } from './mountains.js';
 import { createFog } from './fog.js';
@@ -13,6 +13,11 @@ import { createBlossom } from '../blossom/index.js';
 import { createTitle } from '../title/title.js';
 import { A0, TAN } from './space.js';
 
+// intro: how far the camera starts pulled back / raised (world units), and the katana's drop (ref px)
+const INTRO_PULL = 26;
+const INTRO_RISE = 3;
+const INTRO_DROP_PX = 70;
+
 function pickQuality() {
   const q = new URLSearchParams(location.search).get('quality');
   if (q && QUALITY.levels[q]) return q;
@@ -22,10 +27,22 @@ function pickQuality() {
 }
 
 // The single fixed WebGL world. Later milestones attach more layers via world.add().
-export function startWorld(canvas) {
+/**
+ * @param canvas
+ * @param o.intro 'full' (the cloud-curtain reveal drives world.intro from 0 to 1), 'repeat' or
+ *                'none' (everything in its final state at once)
+ */
+export function startWorld(canvas, { intro: introMode = 'none' } = {}) {
   const quality = pickQuality();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const noAdapt = new URLSearchParams(location.search).has('noadapt'); // QA screenshots
+  // Intro (M6): 0..1 values the reveal timeline (src/intro/reveal.js) tweens; 1 = final state.
+  //   cam camera pull-back · mtn layers fade in far → near · enso draw cue · kat katana floats
+  //   down · blos branch sways in · pet petals fade in · title language loop cue
+  const held = introMode === 'full' ? 0 : 1;
+  const intro = { cam: held, mtn: held, enso: held, kat: held, blos: held, pet: held, title: held };
+  // loading status the curtain's progress reads
+  const load = { compiled: false, hero: false, frames: 0 };
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false, // MSAA happens in the composer
@@ -147,7 +164,7 @@ export function startWorld(canvas) {
   let revealT = 0;
   const REVEAL_S = 0.4;
   const PREWARM_SLICE = 24; // sub-steps per frame (≈ 3 ms at the high level)
-  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, blossom, title, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
+  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, blossom, title, intro, load, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
   const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 50));
   let heroResolve;
   world.heroReady = new Promise((res) => (heroResolve = res));
@@ -169,6 +186,7 @@ export function startWorld(canvas) {
       ribbons.setOpacity(1);
       hero = 'shown';
       ribbonsRelayout = false;
+      load.hero = true;
       heroResolve();
       return;
     }
@@ -263,15 +281,22 @@ export function startWorld(canvas) {
     if (dt > QUALITY.frameBudgetMs / 1000) slowTime += dt;
     else slowTime = Math.max(0, slowTime - dt * 0.5);
     if (slowTime > QUALITY.downgradeAfterMs / 1000 && step < QUALITY.resolutionSteps.length - 1) {
-      step++;
       slowTime = 0;
-      resScale = QUALITY.resolutionSteps[step];
-      fog.setOctaves(step >= 2 ? 2 : 3);
-      applyRibbonLevel();
-      blossom.setLevel(step);
-      sizeBuffers();
+      stepDown();
     }
   }
+  function stepDown() {
+    step++;
+    resScale = QUALITY.resolutionSteps[step];
+    fog.setOctaves(step >= 2 ? 2 : 3);
+    applyRibbonLevel();
+    blossom.setLevel(step);
+    sizeBuffers();
+  }
+  /** the curtain's slow-load fallback: at least the "medium" step */
+  world.degrade = () => {
+    if (step < 1) stepDown();
+  };
 
   // ---- loop ----------------------------------------------------------------
   const timer = new THREE.Timer();
@@ -292,6 +317,7 @@ export function startWorld(canvas) {
       kFrame.scrollVel += (v - kFrame.scrollVel) * (1 - Math.exp(-Math.min(rawDt, 0.25) * 8));
     }
     lastScrollPos = scrollPos;
+    katana.group.position.y = introLive ? (1 - intro.kat) * (1 - intro.kat) * INTRO_DROP_PX * cssPerRef * kPxToWorld : 0;
     katana.update(kFrame);
     readKnot();
     if (ribbonsRelayout) {
@@ -313,12 +339,41 @@ export function startWorld(canvas) {
       ribbons.setOpacity(e);
       if (x >= 1) {
         hero = 'shown';
+        load.hero = true;
         heroResolve();
       }
     }
   }
 
   const allTimed = [cliffPines.material, pagoda.pines.material, ...treeMarks.map((t) => t.material)];
+  // far layers first: rank 0 (D 800) … 1 (D 70) on a log scale
+  const lnFar = Math.log(800);
+  const lnNear = Math.log(70);
+  const rankOf = (D) => Math.min(1, Math.max(0, (lnFar - Math.log(D)) / (lnFar - lnNear)));
+  const layerRank = new Float32Array(mountains.layers.map((l) => rankOf(l.layer.D)));
+  const pagodaRank = rankOf(PAGODA.D);
+  const sstep = (a, b, x) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const layerIn = (rank, m) => sstep(rank * 0.55, rank * 0.55 + 0.45, m);
+  let introLive = introMode === 'full';
+  let titleHeld = introMode === 'full';
+  if (titleHeld) title.setHold(true);
+  function applyIntro() {
+    const m = intro.mtn;
+    for (let i = 0; i < layerRank.length; i++) mountains.layers[i].material.uniforms.uReveal.value = layerIn(layerRank[i], m);
+    cliffPines.material.uniforms.uReveal.value = layerIn(1, m);
+    pagoda.material.uniforms.uReveal.value = pagoda.pines.material.uniforms.uReveal.value = layerIn(pagodaRank, m);
+    blossom.setIntro(intro.blos, intro.pet);
+    if (titleHeld && intro.title >= 0.5) {
+      title.setHold(false);
+      titleHeld = false;
+    }
+    // done: everything at its final value once, then stop touching it
+    if (m >= 1 && intro.cam >= 1 && intro.kat >= 1 && intro.blos >= 1 && intro.pet >= 1 && !titleHeld && intro.enso >= 1) introLive = false;
+  }
+  if (introLive) applyIntro();
   let frames = 0;
   function frame(ts) {
     timer.update(ts);
@@ -330,12 +385,19 @@ export function startWorld(canvas) {
     mouse.y += (mouse.ty - mouse.y) * k;
     const s = Math.min(scrollK, 2);
     camera.position.set(mouse.x * 1.6, -mouse.y * 0.9 - s * 7, -s * 24);
+    if (introLive) {
+      // the reveal dollies forward through the mist from a pulled-back camera
+      const c = 1 - intro.cam;
+      camera.position.z += INTRO_PULL * c;
+      camera.position.y += INTRO_RISE * c;
+      applyIntro();
+    }
     camera.rotation.set(mouse.y * 0.004, -mouse.x * 0.006, 0);
     mountains.setPale(Math.min(0.85, Math.max(0, (s - 0.15) * 0.8)));
 
     sky.update(t, camera.aspect);
     fog.update(t);
-    enso.update(t, reduced);
+    enso.update(t, reduced, intro.enso < 0.5);
     for (const m of allTimed) if (m.uniforms.uTime) m.uniforms.uTime.value = t;
     for (const fn of updaters) fn(t, dt);
 
@@ -351,6 +413,7 @@ export function startWorld(canvas) {
     updateHero(dt, rawDt);
 
     post.render(dt, t);
+    load.frames = frames + 1;
     // the hero is built once the first world frame is on screen
     if (++frames === 1) {
       idle(buildHero);
@@ -359,6 +422,11 @@ export function startWorld(canvas) {
     if (!reduced && !noAdapt && hero !== 'building') adaptQuality(dt);
   }
   renderer.setAnimationLoop(frame);
+  // compile the world's programs now (behind the curtain), against the composer's target
+  post.compileAsync(scene, camera).then(
+    () => (load.compiled = true),
+    () => (load.compiled = true),
+  );
   if (import.meta.env.DEV) window.__world = world;
   return world;
 }

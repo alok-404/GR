@@ -118,8 +118,14 @@ export function createEnso() {
     draw(t) {
       drawStart = t;
     },
-    /** still: reduced motion → the finished enso, no rotation */
-    update(t, still = false) {
+    /** still: reduced motion → the finished enso, no rotation. hold: not drawn yet (the intro
+     *  cues it; the brush starts on the first update without hold). */
+    update(t, still = false, hold = false) {
+      if (hold) {
+        mat.uniforms.uProgress.value = 0;
+        drawStart = null;
+        return;
+      }
       if (still) {
         mat.uniforms.uProgress.value = 1;
         mesh.rotation.z = 0;

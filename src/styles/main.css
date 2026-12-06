@@ -320,3 +320,54 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
+
+/* ---------- M6: cloud curtain (loading screen) + intro states ---------- */
+.curtain {
+  position: fixed; inset: 0; z-index: 50;
+  /* first paint, before any JS: soft clouds in the site palette */
+  background:
+    radial-gradient(60% 45% at 30% 35%, #FAFBFD 0%, rgba(250, 251, 253, 0) 70%),
+    radial-gradient(55% 50% at 72% 60%, #FAFBFD 0%, rgba(250, 251, 253, 0) 70%),
+    radial-gradient(80% 60% at 50% 110%, #DDE4EE 0%, rgba(221, 228, 238, 0) 70%),
+    radial-gradient(70% 55% at 50% -10%, #E6EBF2 0%, rgba(230, 235, 242, 0) 70%),
+    #F1F4F8;
+  display: none;
+  pointer-events: auto;
+}
+html.intro .curtain { display: block; animation: curtain-failsafe 0.6s ease 12s forwards; }
+@keyframes curtain-failsafe { to { opacity: 0; visibility: hidden; } } /* if JS never runs */
+.curtain-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.curtain-loader {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center;
+  color: var(--ink);
+}
+.curtain-enso { width: 64px; height: 64px; overflow: visible; }
+.curtain-enso path { fill: none; stroke: currentColor; stroke-linecap: round; }
+.ce-ghost { stroke-width: 1; opacity: 0.08; }
+.ce-ink { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.ce-1 { stroke-width: 2.6; opacity: 0.85; }
+.ce-2 { stroke-width: 1.1; opacity: 0.5; }
+.ce-3 { stroke-width: 0.8; opacity: 0.35; }
+.curtain-star {
+  position: absolute; left: 50%; top: 32px;
+  width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px;
+  fill: currentColor; opacity: 0.85;
+}
+.curtain-word {
+  margin-top: 14px;
+  font: 500 11px/1 var(--font-mark);
+  letter-spacing: 0.55em; margin-right: -0.55em;
+  opacity: 0.7;
+}
+/* repeat visit: only the mist, no loader */
+html.intro-repeat .curtain-loader { display: none; }
+/* the hero UI waits for the reveal; the page does not scroll and the UI is inert meanwhile */
+html.intro:not(.intro-repeat) .site-header > *,
+html.intro:not(.intro-repeat) .scroll-indicator,
+html.intro:not(.intro-repeat) .title-meta { opacity: 0; }
+html.intro { overflow: hidden; }
+html.intro .site-header, html.intro .hero { pointer-events: none; }
+html.intro .site-header > * { pointer-events: none; }
+.curtain[data-gl] { background: transparent; }

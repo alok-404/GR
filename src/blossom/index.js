@@ -29,6 +29,7 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
   sway.z /= gl;
   sway.w /= gl;
   const gustAmp = pxToWorld(S.gustPx, B.D);
+  const swayAmp = sway.x;
   branch.material.uniforms.uSway.value = sway; // shared Vector4: one write moves both
   flowers.material.uniforms.uSway.value = sway;
 
@@ -39,12 +40,14 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
   const rnd = rand(31);
   const dir = [S.gustDir[0], S.gustDir[1]];
   // hot scalars in a typed array (closure doubles box a heap number on every write)
-  const T = new Float64Array(4); // [time, gust clock (−1 = none), next gust, next trickle]
+  const T = new Float64Array(5); // [time, gust clock (−1 = none), next gust, next trickle, intro]
   const TIME = 0;
   const GUST = 1;
   const NEXT = 2;
   const TRICKLE = 3;
+  const INTRO = 4;
   T[GUST] = -1;
+  T[INTRO] = 1;
   T[NEXT] = S.every[0] + rnd() * (S.every[1] - S.every[0]);
   T[TRICKLE] = 1.5 + rnd() * 2;
   let released = false;
@@ -85,6 +88,8 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
         }
       }
       sway.y = gustAmp * env;
+      // sway-in: the branch arrives with a few swings that settle (intro 0 → 1)
+      sway.x = swayAmp * (1 + 2.5 * (1 - T[INTRO]));
       if (T[TIME] >= T[TRICKLE]) {
         refreshPoints(1);
         petals.release(pts, 1, dir);
@@ -95,6 +100,17 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
     branch.material.uniforms.uTime.value = t;
     flowers.material.uniforms.uTime.value = t;
     petals.update(frame);
+  }
+
+  /**
+   * Intro: k = branch arrival (0 off to the right → 1 in place), pet = petals' fade (0..1).
+   */
+  function setIntro(k, pet) {
+    T[INTRO] = k;
+    const off = (1 - k) * (1 - k) * B.introSlide;
+    branch.mesh.position.x = off;
+    flowers.mesh.position.x = off;
+    petals.material.uniforms.uFade.value = pet;
   }
 
   /** adaptQuality step (0, 1, 2): fewer petals on the last step */
@@ -109,6 +125,7 @@ export function createBlossom({ quality = 'high', reduced = false, msaa = 4, css
     petals,
     update,
     setLevel,
+    setIntro,
     stats: { flowers: flowers.count - flowers.buds, buds: flowers.buds, petals: petals.count, branchTris: branch.mesh.geometry.index.count / 3 },
   };
 }

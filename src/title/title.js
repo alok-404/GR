@@ -275,6 +275,7 @@ export function createTitle({ reduced = false, root = document.querySelector('.t
   const diss = T.dissolveMs / 1000;
   const fade = T.reducedCrossfadeMs / 1000;
   let started = false;
+  let loopHeld = false; // the intro holds the loop until its cue
 
   function nextReady(from) {
     for (let k = 1; k <= LANGUAGES.length; k++) {
@@ -315,7 +316,7 @@ export function createTitle({ reduced = false, root = document.querySelector('.t
     const u = material.uniforms;
     u.uTime.value = t;
     if (!started) {
-      if (!ready(0)) return;
+      if (loopHeld || !ready(0)) return;
       started = true;
       mesh.visible = true;
       show(0);
@@ -416,6 +417,10 @@ export function createTitle({ reduced = false, root = document.querySelector('.t
     material,
     update,
     layout,
+    /** hold the language loop (intro) */
+    setHold(h) {
+      loopHeld = !!h;
+    },
     go,
     startBaking,
     ready: firstReady,
