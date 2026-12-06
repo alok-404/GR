@@ -62,12 +62,14 @@ const c = (hex, k = 1) => new THREE.Color(hex).multiplyScalar(k); // hex → lin
 
 export const ENV_PRESETS = {
   hilt: {
+    // horizon kept dark (deep lacquer) but near-neutral, so the silver fittings and the habaki
+    // do not mirror a navy cast (reference: fittings B−R ≈ 5–13)
     zenith: c('#F2F4F8', 1.6),
-    upper: c('#6F7C94'),
-    band: c('#1C2638'),
-    floor: c('#7D899C'),
-    nadir: c('#1E2638'),
-    front: c('#C9D0DA'),
+    upper: c('#7A808C'),
+    band: c('#202329'),
+    floor: c('#858A93'),
+    nadir: c('#212429'),
+    front: c('#CCD1D8'),
     bandEl: [-0.5, -0.3, 0.35, 0.75],
     boxes: [2.6, 0.25, 1.8, 0.0],
   },
@@ -102,7 +104,7 @@ function bake(pmrem, preset) {
       uBoxes: { value: new THREE.Vector4(...p.boxes) },
     },
   });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 64, 32), mat);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), mat);
   scene.add(dome);
   const rt = pmrem.fromScene(scene, 0, 0.1, 100, { size: 256 });
   dome.geometry.dispose();
@@ -110,7 +112,22 @@ function bake(pmrem, preset) {
   return rt;
 }
 
-/** Returns { hilt, blade } env textures (PMREM) and dispose(). */
+// GPU bytes of one PMREM cube target (RGBA16F, its prefiltered mip chain)
+function pmremBytes(rt) {
+  let n = 0;
+  const mips = rt.texture.mipmaps;
+  if (mips && mips.length) for (const m of mips) n += m.width * m.height;
+  else n = rt.width * rt.height * 4 / 3;
+  return n * 6 * 8;
+}
+
+/**
+ * Returns { hilt, blade } env textures (PMREM), their GPU size in bytes and dispose().
+ * Two bakes are kept on purpose: the hilt needs a DARK horizon (lacquer stays deep navy, metal
+ * reads mid-grey) while the blade needs a BRIGHT one (pale hira, grey shinogi-ji band). Both are
+ * sampled around the same view-facing great circle, so one cube cannot hold both looks; r187's
+ * PMREM floor is 256² per face (~4 MiB each).
+ */
 export function createKatanaEnv(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const hilt = bake(pmrem, 'hilt');
@@ -119,6 +136,7 @@ export function createKatanaEnv(renderer) {
   return {
     hilt: hilt.texture,
     blade: blade.texture,
+    bytes: pmremBytes(hilt) + pmremBytes(blade),
     dispose() {
       hilt.dispose();
       blade.dispose();

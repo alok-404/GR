@@ -207,15 +207,20 @@ export const KATANA = {
     blade: [164, 245], // ref 207–288
   },
   handle: { ry: 5.3, rz: 4.4 },
-  // hishimaki wrap texture: diamond windows along the wrap, cord half width (× pitch), window reach
-  wrap: { diamonds: 10, cordHalf: 0.12, windowH: 0.62 },
+  // hishimaki wrap texture: one band of white diamond windows on the upper face (centre bandC px
+  // above the front centre line, half height bandH px), dark cords elsewhere; cordHalf = cord
+  // half width at the crossings (× pitch); fade = px over which the windows emerge (speckled);
+  // menuki: length (px) and how far the wrap swells over it (× radius)
+  wrap: { diamonds: 10, cordHalf: 0.2, bandC: 0.9, bandH: 3.2, fade: 17, menukiLen: 7, menukiBulge: 0.12 },
   dots: [12, 18.4, 24.1, 29.9, 35.6, 40.6, 46.3], // raden inlays (model x); the last is a crescent
-  menuki: [{ x: 97.5, side: 1 }, { x: 110, side: -1 }],
+  menuki: [{ x: 100.4, side: 1 }, { x: 110, side: -1 }], // the front one snaps to a window centre
   tsuba: { ry: 13.8, rz: 12.4, thick: 1.7 },
-  blade: { width0: 10.8, widthY: 9.2, yokote: 0.876, kasane0: 2.4, kasaneY: 1.8, shinogi: 0.6, tipDip: 0.2 },
+  blade: { width0: 10.8, widthY: 9.2, yokote: 0.876, kasane0: 2.4, kasaneY: 1.8, shinogi: 0.6, tipDip: 0.38 },
   faceDeg: 9, // residual yaw: shows a sliver of the tsuba's blade-side face like the reference
   viewElevDeg: 6, // residual pitch: + shows a little of the top (mune, lacquer highlight)
-  bob: { px: TIMING.katanaBobPx, hz: TIMING.katanaBobHz },
+  // levitation amplitude in REFERENCE px (converted with the slot scale, so it is the same
+  // fraction of the sword on every viewport) and frequency
+  bob: { refPx: 3.5, hz: TIMING.katanaBobHz },
   rollDeg: 1.1,
   parallax: { px: 3, yawDeg: 1.8, pitchDeg: 1.4 },
   glint: { every: TIMING.glintEveryS, dur: 1.15, amp: 0.85, hoverAmp: 1.7, hoverEvery: 1.9, width: 0.06 },
@@ -223,20 +228,24 @@ export const KATANA = {
     lacquer: '#121A2C',
     silver: '#CDD1D7',
     seppa: '#C9CED6',
-    habaki: '#B3BAC4',
+    habaki: '#B9BCC1',
+    iron: '#FFFFFF',
+    ironRim: '#C4C9D1',
     steel: '#DFE1E4',
     glint: '#F1F5FC',
-    sheen: '#AEB6C3',
     key: '#F2F5FA',
     rim: '#B4C5E6',
     mistTop: '#FAFBFD',
     mistUnder: '#C9D3E3',
   },
-  lights: { key: 4.2, rim: 1.4, env: 1.0 },
+  // light intensities; *Env = per-part env-map multipliers; rimLift brightens the tsuba rim iron
+  lights: { key: 4.2, rim: 1.0, env: 1.0, silverEnv: 1.9, habakiEnv: 1.6, ironEnv: 0.6, rimLift: 4 },
   mist: { opacity: 0.18 },
-  // ribbon tie over the habaki (model x 146.8–164): crossing cord pairs centred at `cords`,
-  // an end ring and the knot lump [x, y, z lift] the ribbons leave from
-  tie: { color: '#22304D', cords: [149.7, 153.5, 157.3, 161.0], tilt: 2.5, tube: 1.25, ring: 163.0, ringTube: 1.4, knot: [162.4, -1.2, 0.5], knotScale: [2.4, 3.7, 1.8] },
+  // ribbon tie at the habaki (model x 146.8–164): no cord wraps (the collar shows as engraved
+  // dark silver like the reference), only a small dark knot lump [x, y off the centreline, z lift]
+  // on the front face. anchor = the ribbon knot point getRibbonAnchor() returns [model x, y off
+  // the centreline]: it lands on ref (207, 89.5) at rest (the ribbons are tuned against it).
+  tie: { color: '#1B2541', knot: [162.7, -1.9, 0.15], knotScale: [1.5, 2.1, 0.9], anchor: [163.15, -2.45] },
   renderOrder: 1000,
 };
 

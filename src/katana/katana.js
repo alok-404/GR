@@ -2,7 +2,11 @@
 // shinogi-zukuri blade; extruded iron tsuba with sukashi openings; runtime-generated PBR maps;
 // a procedural PMREM studio environment; its own key + rim lights; a soft mist wisp.
 // Lives in CAMERA SPACE (stage.js: camera.add(katana.group)) at depth KATANA.depth (config.js).
+//
+// Budget (high tier): ~8k triangles, 10 draws (one merged mesh per material), 3 standard-material
+// programs + the mist shader, footprint-sized maps (see katana-textures.js).
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeCenterline, ovalArcMap, sweep, stationsLinear, bladeGeometry, tsubaGeometry } from './katana-geometry.js';
 import { makeWrapMaps, makeLacquerMaps, makeEngraveMaps, makeHabakiMaps, makeIronMaps, makeBladeMaps } from './katana-textures.js';
 import { createKatanaEnv } from './katana-env.js';
@@ -40,7 +44,13 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function createKatana({ quality = 'high', renderer } = {}) {
+/**
+ * @param {object} o
+ * @param {'low'|'medium'|'high'} [o.quality]
+ * @param {THREE.WebGLRenderer} [o.renderer]  needed for the PMREM studio environment
+ * @param {number} [o.reveal=1]  initial reveal (0 = invisible, 1 = fully shown); see setReveal()
+ */
+export function createKatana({ quality = 'high', renderer, reveal = 1 } = {}) {
   const KD = KATANA_DEFAULTS;
   const hi = quality !== 'low';
   const RO = KD.renderOrder;
@@ -66,9 +76,12 @@ export function createKatana({ quality = 'high', renderer } = {}) {
   const env = renderer ? createKatanaEnv(renderer) : null;
   const envMap = env ? env.hilt : null;
 
-  const envMats = [];
-  const phys = (o) => {
-    const m = new THREE.MeshPhysicalMaterial({
+  // All katana surfaces are MeshStandardMaterial (no clearcoat / sheen: invisible at 1x and they
+  // multiply shader variants). Materials with maps all carry the same four slots (map, normal,
+  // roughness, metalness) so they share one program.
+  const mats = [];
+  const std = (o) => {
+    const m = new THREE.MeshStandardMaterial({
       envMap,
       envMapIntensity: KD.lights.env,
       transparent: true, // the world is painted in the transparent list; see renderOrder
@@ -77,20 +90,21 @@ export function createKatana({ quality = 'high', renderer } = {}) {
       depthWrite: true,
       ...o,
     });
-    envMats.push(m);
+    mats.push(m);
     return m;
   };
-  const meshes = [];
-  const add = (geo, mat, parent = model, ro = RO) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.renderOrder = ro;
-    parent.add(m);
-    meshes.push(m);
-    return m;
+  // geometry is collected per material and merged into one mesh each (one draw per material)
+  const batches = new Map();
+  const put = (geo, mat) => {
+    if (!batches.has(mat)) batches.set(mat, []);
+    batches.get(mat).push(geo);
+    return geo;
   };
 
-  const nv = hi ? 48 : 28;
+  const nv = hi ? 24 : 16;
   const H = KD.handle;
+  const S = hi ? 1 : 0.5; // texture size scale (low tier = smaller sword on small screens)
+  const tsz = (n) => Math.max(16, Math.round(n * S));
 
   // ---------------- TSUKA: lacquer section with raden dots ----------------
   const lacArc = ovalArcMap(H.ry, H.rz);
@@ -99,13 +113,13 @@ export function createKatana({ quality = 'high', renderer } = {}) {
   const dots = KD.dots.map((x, i, a) => ({
     u: x - P.lacquer[0],
     s: Cl / 2 + 1.1, // slightly above the front centre line
-    ru: i === a.length - 1 ? 1.25 : 1.2,
-    rs: i === a.length - 1 ? 1.5 : 1.0,
+    ru: i === a.length - 1 ? 1.25 : 1.15,
+    rs: i === a.length - 1 ? 1.5 : 0.95,
     crescent: i === a.length - 1,
   }));
   // mirror the row on the back face
   for (const d of dots.slice()) dots.push({ ...d, s: Cl - 1.1 });
-  const lacMaps = makeLacquerMaps({ w: hi ? 1024 : 512, h: hi ? 256 : 128, len: lacLen, circ: Cl, dots });
+  const lacMaps = makeLacquerMaps({ w: tsz(256), h: tsz(128), len: lacLen, circ: Cl, dots });
   Object.values(lacMaps).forEach(keep);
   const lacquerSection = (x, v, out) => {
     const th = lacArc.angle((v + 0.5) % 1);
@@ -113,84 +127,90 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     out[0] = H.ry * k * Math.sin(th);
     out[1] = H.rz * k * Math.cos(th);
   };
-  const lacquerMat = phys({
+  const lacquerMat = std({
     color: 0xffffff,
     map: lacMaps.map,
     normalMap: lacMaps.normalMap,
     roughnessMap: lacMaps.ormMap,
+    metalnessMap: lacMaps.ormMap, // B = 0: dielectric (same slots as the other mapped parts)
     roughness: 1,
-    metalness: 0,
-    specularIntensity: 0.2, // the gloss lives in the clearcoat; keep the urushi deep
-    clearcoat: 1,
-    clearcoatRoughness: 0.12,
+    metalness: 1,
   });
-  add(sweep(cl, { stations: stationsLinear(P.lacquer[0], P.lacquer[1], hi ? 40 : 20), nv, section: lacquerSection }), lacquerMat);
+  put(sweep(cl, { stations: stationsLinear(P.lacquer[0], P.lacquer[1], hi ? 16 : 10), nv, section: lacquerSection }), lacquerMat);
 
-  // ---------------- TSUKA-ITO: hishimaki wrap with menuki beneath ----------------
+  // ---------------- TSUKA-ITO: hishimaki wrap with a menuki beneath ----------------
   const wrapRy = H.ry + 0.18;
   const wrapRz = H.rz + 0.18;
   const wrapArc = ovalArcMap(wrapRy, wrapRz);
   const Cw = wrapArc.circumference;
   const wrapLen = P.wrap[1] - P.wrap[0];
-  const menuki = KD.menuki.map((m) => ({ u: m.x - P.wrap[0], s: m.side > 0 ? Cw / 2 : 0.0001, len: 11, hgt: 6.4, side: m.side }));
-  // the back menuki straddles the v seam: add a wrapped copy
-  const menukiTex = menuki.flatMap((m) => (m.side > 0 ? [m] : [{ ...m, s: 0 }, { ...m, s: Cw }]));
-  const wrapMaps = makeWrapMaps({ w: hi ? 1024 : 512, h: hi ? 512 : 256, len: wrapLen, circ: Cw, ...KD.wrap, menuki: menukiTex });
+  const WP = KD.wrap;
+  const pitch = wrapLen / WP.diamonds;
+  // menuki (front one centred in a window of the diamond band; the back one hidden behind)
+  const menuki = KD.menuki.map((m) => {
+    let u = m.x - P.wrap[0];
+    if (m.side > 0) u = (Math.round(u / pitch - 0.5) + 0.5) * pitch;
+    return { u, s: m.side > 0 ? Cw / 2 + WP.bandC : 0, len: WP.menukiLen, hgt: WP.bandH * 2, side: m.side };
+  });
+  // the back menuki straddles the v seam: add a wrapped copy for the texture
+  const menukiTex = menuki.flatMap((m) => (m.side > 0 ? [m] : [m, { ...m, s: Cw }]));
+  const wrapMaps = makeWrapMaps({ w: tsz(256), h: tsz(128), len: wrapLen, circ: Cw, ...WP, menuki: menukiTex });
   keep(wrapMaps.map);
   keep(wrapMaps.normalMap);
   keep(wrapMaps.ormMap);
   const wrapSection = (x, v, out) => {
     const th = wrapArc.angle((v + 0.5) % 1);
+    const s = v * Cw;
     let bump = 0;
     for (const m of menuki) {
       const ax = (x - P.wrap[0] - m.u) / (m.len / 2);
-      const dth = m.side > 0 ? Math.atan2(Math.sin(th), Math.cos(th)) : Math.atan2(Math.sin(th - Math.PI), Math.cos(th - Math.PI));
-      const ay = dth / 0.42;
+      let dsv = Math.abs(s - m.s);
+      dsv = Math.min(dsv, Cw - dsv);
+      const ay = dsv / (m.hgt / 2);
       bump += Math.exp(-ax * ax * ax * ax - ay * ay * ay * ay);
     }
-    const r = 1 + 0.12 * bump; // the wrap bulges over the menuki
+    const r = 1 + WP.menukiBulge * bump; // the wrap swells over the menuki
     out[0] = wrapRy * r * Math.sin(th);
     out[1] = wrapRz * r * Math.cos(th);
   };
-  const wrapMat = phys({
+  const wrapMat = std({
     color: 0xffffff,
     map: wrapMaps.map,
     normalMap: wrapMaps.normalMap,
-    normalScale: new THREE.Vector2(0.9, 0.9),
+    normalScale: new THREE.Vector2(0.8, 0.8),
     roughnessMap: wrapMaps.ormMap,
     metalnessMap: wrapMaps.ormMap,
     roughness: 1,
     metalness: 1,
-    sheen: 0.55,
-    sheenColor: new THREE.Color(KD.colors.sheen),
-    sheenRoughness: 0.32,
   });
-  add(sweep(cl, { stations: stationsLinear(P.wrap[0], P.wrap[1], hi ? 110 : 56), nv: hi ? 64 : 32, section: wrapSection }), wrapMat);
+  put(sweep(cl, { stations: stationsLinear(P.wrap[0], P.wrap[1], hi ? 32 : 20), nv, section: wrapSection }), wrapMat);
 
   // ---------------- metal fittings ----------------
-  const engr = makeEngraveMaps({ w: hi ? 256 : 128, h: hi ? 512 : 256 });
+  const engr = makeEngraveMaps({ w: tsz(64), h: tsz(128) });
   Object.values(engr).forEach(keep);
-  const silverMat = phys({
+  const silverMat = std({
     color: KD.colors.silver,
     map: engr.map,
     normalMap: engr.normalMap,
-    normalScale: new THREE.Vector2(1.2, 1.2),
+    normalScale: new THREE.Vector2(1.0, 1.0),
     roughnessMap: engr.ormMap,
     metalnessMap: engr.ormMap,
     roughness: 1,
     metalness: 1,
-    envMapIntensity: KD.lights.env * 1.9,
+    envMapIntensity: KD.lights.env * KD.lights.silverEnv,
   });
   const oval = (ry, rz) => (x, v, out) => {
     const th = 2 * Math.PI * (v - 0.5);
     out[0] = ry * Math.sin(th);
     out[1] = rz * Math.cos(th);
   };
+  // seppa washers and the kashira eyelets share one plain silver material
+  const seppaMat = std({ color: KD.colors.seppa, metalness: 1, roughness: 0.3 });
 
   // KASHIRA: pommel cap with a rounded end, small shoulder toward the grip
   {
     const [x0, x1] = P.kashira;
-    const st = [0, 0.12, 0.35, 0.7, 1.15, 1.7, 2.35, 3.2, 4.4, 5.6, 6.7, 7.5, 8.0].map((t) => x0 + (t / 8) * (x1 - x0));
+    const st = [0, 0.12, 0.35, 0.7, 1.15, 1.7, 2.35, 3.2, 4.4, 5.6, 7.0, 8.0].map((t) => x0 + (t / 8) * (x1 - x0));
     const ry = H.ry + 0.3;
     const rz = H.rz + 0.28;
     const sec = (x, v, out) => {
@@ -201,21 +221,20 @@ export function createKatana({ quality = 'high', renderer } = {}) {
       out[0] = ry * dome * lip * Math.sin(th);
       out[1] = rz * dome * lip * Math.cos(th);
     };
-    add(sweep(cl, { stations: st, nv, section: sec, vRepeat: 2, capStart: true, capEnd: true }), silverMat);
-    // shitodome: eyelets the ito passes through, front and back
-    const eyeGeo = new THREE.TorusGeometry(0.85, 0.26, hi ? 8 : 6, hi ? 20 : 12);
-    const seppaMat0 = phys({ color: KD.colors.seppa, metalness: 1, roughness: 0.18 });
+    put(sweep(cl, { stations: st, nv, section: sec, vRepeat: 2, capStart: true, capEnd: true }), silverMat);
+    // shitodome: eyelets the ito passes through, front and back (pre-transformed for merging)
     for (const side of [1, -1]) {
-      const e = add(eyeGeo, seppaMat0);
+      const e = new THREE.TorusGeometry(0.85, 0.26, hi ? 4 : 3, hi ? 8 : 6);
       const x = x0 + 4.2;
-      e.position.set(x, cl.y(x), side * (rz - 0.08));
+      e.translate(x, cl.y(x), side * (rz - 0.08));
+      put(e, seppaMat);
     }
   }
 
   // FUCHI: collar against the tsuba, slight flare and a lip
   {
     const [x0, x1] = P.fuchi;
-    const st = stationsLinear(x0, x1, hi ? 14 : 8);
+    const st = stationsLinear(x0, x1, hi ? 6 : 4);
     const sec = (x, v, out) => {
       const t = (x - x0) / (x1 - x0);
       const k = 1 + 0.03 * t + 0.025 * Math.exp(-(((t - 0.95) / 0.06) ** 2));
@@ -223,20 +242,19 @@ export function createKatana({ quality = 'high', renderer } = {}) {
       out[0] = (H.ry + 0.42) * k * Math.sin(th);
       out[1] = (H.rz + 0.42) * k * Math.cos(th);
     };
-    add(sweep(cl, { stations: st, nv, section: sec, vRepeat: 2, capStart: true, capEnd: true }), silverMat);
+    put(sweep(cl, { stations: st, nv, section: sec, vRepeat: 2, capStart: true, capEnd: true }), silverMat);
   }
 
   // SEPPA: thin silver washers on both faces of the tsuba
-  const seppaMat = phys({ color: KD.colors.seppa, metalness: 1, roughness: 0.2 });
   const tsubaT = KD.tsuba.thick;
   for (const [a, b] of [[P.tsuba - tsubaT / 2 - 0.95, P.tsuba - tsubaT / 2 - 0.25], [P.tsuba + tsubaT / 2 + 0.25, P.tsuba + tsubaT / 2 + 0.95]]) {
-    add(sweep(cl, { stations: [a, b], nv, section: oval(6.6, 5.5), capStart: true, capEnd: true }), seppaMat);
+    put(sweep(cl, { stations: [a, b], nv, section: oval(6.6, 5.5), capStart: true, capEnd: true }), seppaMat);
   }
 
-  // HABAKI: wedge collar around the blade root with neko-gaki file marks
-  const hab = makeHabakiMaps({ w: hi ? 256 : 128, h: hi ? 256 : 128 });
+  // HABAKI: wedge collar around the blade root — dark engraved silver, no taller than the tsuka
+  const hab = makeHabakiMaps({ w: tsz(128), h: tsz(128) });
   Object.values(hab).forEach(keep);
-  const habakiMat = phys({
+  const habakiMat = std({
     color: KD.colors.habaki,
     map: hab.map,
     normalMap: hab.normalMap,
@@ -244,7 +262,7 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     metalnessMap: hab.ormMap,
     roughness: 1,
     metalness: 1,
-    envMapIntensity: KD.lights.env * 2.2, // flat faces mirror the dark horizon: lift so the engraving reads
+    envMapIntensity: KD.lights.env * KD.lights.habakiEnv,
   });
   const habakiSection = (x, v, out) => {
     const [x0, x1] = P.habaki;
@@ -259,90 +277,56 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     out[0] = y;
     out[1] = rz * Math.sign(cz) * Math.pow(Math.abs(cz), 0.85);
   };
-  add(sweep(cl, { stations: stationsLinear(P.habaki[0], P.habaki[1], hi ? 16 : 8), nv, section: habakiSection, capStart: true, capEnd: true }), habakiMat);
+  put(sweep(cl, { stations: stationsLinear(P.habaki[0], P.habaki[1], hi ? 8 : 5), nv, section: habakiSection, capStart: true, capEnd: true }), habakiMat);
 
-  // RIBBON TIE: navy silk cords crossing over the habaki (silver shows through the gaps) and a
-  // knot at the blade end. The free ribbons (ribbons.js) leave from this knot (getRibbonAnchor).
+  // RIBBON KNOT: no cord wraps over the habaki (they read as a navy coil spring at 1x); only a
+  // small dark silk lump on the front face where the free ribbons (ribbons.js) leave
+  // (getRibbonAnchor).
+  const tieMat = std({ color: KD.tie.color, roughness: 0.62, metalness: 0 });
   {
     const T = KD.tie;
-    const tieMat = phys({
-      color: T.color,
-      roughness: 0.55,
-      metalness: 0,
-      specularIntensity: 0.4,
-      sheen: 0.7,
-      sheenColor: new THREE.Color(KD.colors.sheen),
-      sheenRoughness: 0.35,
-    });
     const f = {};
     const sec = [0, 0];
-    // a closed cord loop hugging the habaki: x = xc + tilt·sin θ, so on the front face it runs
-    // diagonally (a +tilt / −tilt pair crosses in an X); lifted off the surface by its radius
-    class Cord extends THREE.Curve {
-      constructor(xc, tilt, r) {
-        super();
-        this.xc = xc;
-        this.tilt = tilt;
-        this.r = r;
-      }
-      getPoint(a, out = new THREE.Vector3()) {
-        const th = 2 * Math.PI * a;
-        const x = this.xc + this.tilt * Math.sin(th);
-        habakiSection(x, a + 0.5, sec);
-        const rr = Math.hypot(sec[0], sec[1]) || 1;
-        const k = (rr + this.r * 0.8) / rr;
-        cl.frame(x, f);
-        return out.set(f.px + f.nx * sec[0] * k, f.py + f.ny * sec[0] * k, sec[1] * k);
-      }
-    }
-    const segs = hi ? 48 : 28;
-    const rad = hi ? 6 : 5;
-    for (const xc of T.cords) {
-      add(new THREE.TubeGeometry(new Cord(xc, T.tilt, T.tube), segs, T.tube, rad, true), tieMat);
-      add(new THREE.TubeGeometry(new Cord(xc, -T.tilt, T.tube), segs, T.tube, rad, true), tieMat);
-    }
-    add(new THREE.TubeGeometry(new Cord(T.ring, 0, T.ringTube), segs, T.ringTube, rad, true), tieMat);
-    // the knot itself: a lump on the front (and one behind) at the habaki/blade junction
-    const lump = new THREE.SphereGeometry(1, hi ? 14 : 10, hi ? 10 : 7);
-    for (const side of [1, -1]) {
-      const [lx, ly, lz] = T.knot;
-      const m = add(lump, tieMat);
-      cl.frame(lx, f);
-      habakiSection(Math.min(lx, P.habaki[1]), 0.5, sec);
-      m.position.set(f.px + f.nx * ly, f.py + f.ny * ly, side * (sec[1] + lz));
-      m.rotation.z = Math.atan2(f.ty, f.tx);
-      m.scale.set(...T.knotScale);
-    }
+    const [lx, ly, lz] = T.knot;
+    cl.frame(lx, f);
+    habakiSection(Math.min(lx, P.habaki[1]), 0.5, sec);
+    const lump = new THREE.SphereGeometry(1, hi ? 10 : 8, hi ? 7 : 6);
+    lump.scale(...T.knotScale);
+    lump.rotateZ(Math.atan2(f.ty, f.tx));
+    lump.translate(f.px + f.nx * ly, f.py + f.ny * ly, sec[1] + lz);
+    put(lump, tieMat);
   }
 
   // ---------------- TSUBA ----------------
-  const iron = makeIronMaps({ w: hi ? 256 : 128, h: hi ? 256 : 128 });
-  Object.values(iron).forEach(keep);
-  const ironRim = {};
-  for (const k of Object.keys(iron)) {
-    ironRim[k] = keep(iron[k].clone());
-    ironRim[k].repeat.set(14, 1);
-    iron[k].repeat.set(1 / 6, 1 / 6);
+  // near-black hammered iron plate; the rounded rim (mimi) is the same iron, polished brighter
+  const iron = makeIronMaps({ w: tsz(64), h: tsz(64) });
+  Object.values(iron).forEach((t) => {
+    keep(t);
+    t.repeat.set(1 / 6, 1 / 6); // plate uvs are shape units (model px): one tile ≈ 6 px
+  });
+  const ironMat = std({ color: KD.colors.iron, map: iron.map, normalMap: iron.normalMap, roughnessMap: iron.ormMap, metalnessMap: iron.ormMap, roughness: 1, metalness: 1, envMapIntensity: KD.lights.env * KD.lights.ironEnv });
+  const rimMat = std({ color: new THREE.Color(KD.colors.ironRim).multiplyScalar(KD.lights.rimLift), map: iron.map, normalMap: iron.normalMap, roughnessMap: iron.ormMap, metalnessMap: iron.ormMap, roughness: 0.62, metalness: 1, envMapIntensity: KD.lights.env * 1.4 });
+  {
+    const tg = tsubaGeometry({ ...KD.tsuba, quality });
+    // rim tube uvs (0..1 around, 0..1 across) → the plate's tile scale: 14 tiles around, 1 across
+    const uv = tg.rim.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 14 * 6, uv.getY(i) * 6);
+    const tm = new THREE.Matrix4().makeRotationZ(cl.angle(P.tsuba)).setPosition(P.tsuba, cl.y(P.tsuba), 0);
+    tg.plate.applyMatrix4(tm);
+    tg.rim.applyMatrix4(tm);
+    put(tg.plate, ironMat);
+    put(tg.rim, rimMat);
   }
-  const ironMat = phys({ color: 0xffffff, map: iron.map, normalMap: iron.normalMap, roughnessMap: iron.ormMap, metalnessMap: iron.ormMap, roughness: 1, metalness: 1 });
-  const rimMat = phys({ color: 0xffffff, map: ironRim.map, normalMap: ironRim.normalMap, roughnessMap: ironRim.ormMap, metalnessMap: ironRim.ormMap, roughness: 0.85, metalness: 1 });
-  const tg = tsubaGeometry({ ...KD.tsuba, quality });
-  const tsuba = new THREE.Group();
-  tsuba.position.set(P.tsuba, cl.y(P.tsuba), 0);
-  tsuba.rotation.z = cl.angle(P.tsuba);
-  model.add(tsuba);
-  add(tg.plate, ironMat, tsuba);
-  add(tg.rim, rimMat, tsuba);
 
   // ---------------- BLADE ----------------
   const B = KD.blade;
-  const bladeMaps = makeBladeMaps({ w: hi ? 1024 : 512, h: hi ? 128 : 64, yokote: B.yokote, shinogi: B.shinogi });
+  const bladeMaps = makeBladeMaps({ w: tsz(512), h: tsz(64), yokote: B.yokote, shinogi: B.shinogi });
   Object.values(bladeMaps).forEach(keep);
   const glintU = {
     uGlint: { value: new THREE.Vector4(-1, 0, KD.glint.width, 0) }, // pos, amp, width, hover sheen
     uGlintColor: { value: new THREE.Color(KD.colors.glint) },
   };
-  const bladeMat = phys({
+  const bladeMat = std({
     color: KD.colors.steel,
     map: bladeMaps.map,
     roughnessMap: bladeMaps.ormMap,
@@ -375,7 +359,7 @@ export function createKatana({ quality = 'high', renderer } = {}) {
       );
   };
   bladeMat.customProgramCacheKey = () => 'grevix-katana-blade';
-  add(
+  put(
     bladeGeometry(cl, {
       xRoot: P.blade[0],
       xHidden: P.blade[0] - 6,
@@ -387,12 +371,28 @@ export function createKatana({ quality = 'high', renderer } = {}) {
       kasaneY: B.kasaneY,
       shinogi: B.shinogi,
       tipDip: B.tipDip,
-      nBody: hi ? 90 : 46,
-      nKissaki: hi ? 28 : 14,
-      nHira: hi ? 8 : 5,
+      nBody: hi ? 32 : 22,
+      nKissaki: hi ? 12 : 8,
+      nHira: hi ? 4 : 3,
     }),
     bladeMat,
   );
+
+  // ---------------- one mesh per material ----------------
+  const meshes = [];
+  for (const [mat, geos] of batches) {
+    let geo = geos[0];
+    if (geos.length > 1) {
+      for (const g of geos) if (!g.index) throw new Error('katana: merge needs indexed geometry');
+      geo = mergeGeometries(geos, false);
+      geos.forEach((g) => g.dispose());
+    }
+    const m = new THREE.Mesh(geo, mat);
+    m.renderOrder = RO;
+    model.add(m);
+    meshes.push(m);
+  }
+  batches.clear();
 
   // ---------------- lights (camera space; aimed in layout) ----------------
   const key = new THREE.DirectionalLight(KD.colors.key, KD.lights.key);
@@ -425,6 +425,9 @@ export function createKatana({ quality = 'high', renderer } = {}) {
   const st = {
     worldPerPx: 0.01, // camera units per CSS px at the katana depth
     modelPerPx: 1,
+    cssPerRef: 1, // CSS px per reference px (slot width / 245)
+    vw: typeof innerWidth === 'number' ? innerWidth : 1456, // viewport (canvas CSS box) size
+    vh: typeof innerHeight === 'number' ? innerHeight : 819,
     bbox: { x0: 0, x1: 0, y0: 0, y1: 0 },
     par: { x: 0, y: 0 },
     sv: 0,
@@ -437,6 +440,7 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     lastGlintEnd: -10,
     seed: 0x9e3779b9,
     laidOut: false,
+    reveal: 1,
   };
   const rand = () => {
     st.seed = (Math.imul(st.seed, 1664525) + 1013904223) >>> 0;
@@ -458,15 +462,23 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     return out.set(x, y, 0).applyMatrix4(_m);
   }
 
-  function layout(rect, camera) {
-    const W = innerWidth;
-    const Hh = innerHeight;
+  /**
+   * Fit the sword to the slot rect (CSS px, viewport coordinates).
+   * vw / vh: the CSS size of the box the canvas is drawn into (default: the window's inner size;
+   * pass the canvas clientWidth/clientHeight when a classic scrollbar narrows it).
+   */
+  function layout(rect, camera, vw = innerWidth, vh = innerHeight) {
+    const W = vw;
+    const Hh = vh;
+    st.vw = vw;
+    st.vh = vh;
     const D = KD.depth;
     const tanH = Math.tan((camera.fov * DEG) / 2);
     const aspect = camera.aspect;
     const halfH = D * tanH;
     st.worldPerPx = (2 * halfH) / Hh;
     const rr = KD.refRect;
+    st.cssPerRef = rect.width / (rr.x1 - rr.x0);
     const axisY = rect.top + (rect.height * rr.axis) / (rr.y1 - rr.y0);
     const cx = rect.left + rect.width / 2;
     // start: model centre on the axis at depth D, plane parallel to the screen
@@ -477,7 +489,7 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     const pitchBB = Math.atan2(base.position.y, -base.position.z);
     base.rotation.set(pitchBB + (KD.viewElevDeg + debug.pitchDeg) * DEG, yawBB - (KD.faceDeg - debug.yawDeg) * DEG, 0);
     // studio reflections are authored for a sword seen head-on: express them in the facing frame
-    for (const m of envMats) m.envMapRotation.set(pitchBB, yawBB, 0, 'YXZ');
+    for (const m of mats) m.envMapRotation.set(pitchBB, yawBB, 0, 'YXZ');
     // perspective-exact fit: kashira tip → rect.left, blade tip → rect.right, axis → axisY
     for (let it = 0; it < 5; it++) {
       base.scale.setScalar(s);
@@ -516,7 +528,18 @@ export function createKatana({ quality = 'high', renderer } = {}) {
   }
 
   // ---------------- per frame ----------------
-  const knot = { x: P.blade[0], y: cl.y(P.blade[0]) };
+  // the ribbon knot point (model px): KATANA.tie.anchor = [x, offset along the centreline normal]
+  const knot = { x: 0, y: 0 };
+  {
+    const f = {};
+    cl.frame(KD.tie.anchor[0], f);
+    knot.x = f.px + f.nx * KD.tie.anchor[1];
+    knot.y = f.py + f.ny * KD.tie.anchor[1];
+  }
+  // blade tangent at the machi (constant in model space: cached once, not per frame)
+  const knotAngle = cl.angle(P.blade[0]);
+  const knotTx = Math.cos(knotAngle);
+  const knotTy = Math.sin(knotAngle);
   const tip = { x: L, y: cl.y(L) };
   const tail = { x: 0, y: cl.y(0) };
 
@@ -534,12 +557,12 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     const b = st.bbox;
     st.hovered = !!(ptr && ptr.inside && ptr.x >= b.x0 && ptr.x <= b.x1 && ptr.y >= b.y0 && ptr.y <= b.y1);
 
-    // pointer parallax (normalised −1..1), eased
+    // pointer parallax (normalised −1..1 over the canvas box), eased
     let tx = 0;
     let ty = 0;
     if (!reduced && ptr && ptr.inside) {
-      tx = Math.max(-1, Math.min(1, (ptr.x / innerWidth) * 2 - 1));
-      ty = Math.max(-1, Math.min(1, (ptr.y / innerHeight) * 2 - 1));
+      tx = Math.max(-1, Math.min(1, (ptr.x / st.vw) * 2 - 1));
+      ty = Math.max(-1, Math.min(1, (ptr.y / st.vh) * 2 - 1));
     }
     const k = 1 - Math.exp(-dt * 2.4);
     st.par.x += (tx - st.par.x) * k;
@@ -549,10 +572,12 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     st.sv += (svT - st.sv) * (1 - Math.exp(-dt * 3));
 
     const KP = KD.parallax;
-    let bobPx = 0;
+    let bobPx = 0; // CSS px
     let roll = 0;
     if (!reduced) {
-      bobPx = Math.sin(2 * Math.PI * KD.bob.hz * t) * KD.bob.px;
+      // levitation in reference px, converted with the slot scale: the same fraction of the
+      // sword on every viewport
+      bobPx = Math.sin(2 * Math.PI * KD.bob.hz * t) * KD.bob.refPx * st.cssPerRef;
       roll = (Math.sin(2 * Math.PI * 0.11 * t + 1.3) * 0.7 + Math.sin(2 * Math.PI * 0.047 * t + 0.4) * 0.3) * KD.rollDeg * DEG;
     }
     bobPx += st.sv * 3;
@@ -597,6 +622,17 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     mistMat.uniforms.uTime.value = reduced ? 0 : t;
   }
 
+  /** Fade the whole sword (all katana materials and the mist) in or out: v = 0..1. */
+  function setReveal(v) {
+    const r = v <= 0 ? 0 : v >= 1 ? 1 : v;
+    st.reveal = r;
+    for (const m of mats) m.opacity = r;
+    mistMat.uniforms.uOpacity.value = KD.mist.opacity * r;
+    const vis = r > 0.001; // fully hidden: skip the draws
+    for (const m of meshes) m.visible = vis;
+    mist.visible = vis;
+  }
+
   function getRibbonAnchor(out) {
     group.updateMatrix();
     _m.multiplyMatrices(group.matrix, base.matrix).multiply(float.matrix).multiply(model.matrix);
@@ -606,8 +642,7 @@ export function createKatana({ quality = 'high', renderer } = {}) {
   function getBladeAxis(out) {
     group.updateMatrix();
     _m.multiplyMatrices(group.matrix, base.matrix).multiply(float.matrix).multiply(model.matrix);
-    const a = cl.angle(knot.x);
-    return out.set(Math.cos(a), Math.sin(a), 0).transformDirection(_m);
+    return out.set(knotTx, knotTy, 0).transformDirection(_m);
   }
   function getAxis(out) {
     group.updateMatrix();
@@ -618,15 +653,15 @@ export function createKatana({ quality = 'high', renderer } = {}) {
 
   function dispose() {
     const geos = new Set();
-    const mats = new Set();
+    const ms = new Set();
     group.traverse((o) => {
       if (o.isMesh) {
         geos.add(o.geometry);
-        mats.add(o.material);
+        ms.add(o.material);
       }
     });
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => m.dispose());
+    ms.forEach((m) => m.dispose());
     textures.forEach((t) => t.dispose());
     key.dispose();
     rim.dispose();
@@ -636,17 +671,23 @@ export function createKatana({ quality = 'high', renderer } = {}) {
 
   // a sensible default pose until layout() is called
   restMatrices();
+  setReveal(reveal);
 
   const api = {
     group,
     layout,
     update,
+    setReveal,
     getRibbonAnchor,
     getAxis,
     getBladeAxis,
     dispose,
     get hovered() {
       return st.hovered;
+    },
+    /** current reveal 0..1 (setReveal) */
+    get reveal() {
+      return st.reveal;
     },
     /** camera-space units per CSS px at the katana depth (valid after layout) */
     get pxToWorld() {
@@ -656,10 +697,16 @@ export function createKatana({ quality = 'high', renderer } = {}) {
     _glint: glintU.uGlint.value, // read-only (pos, amp, width, hover sheen) for QA
     _stats() {
       let tris = 0;
+      let draws = 0;
       group.traverse((o) => {
-        if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+        if (o.isMesh) {
+          draws++;
+          tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+        }
       });
-      return { tris, meshes: meshes.length, textures: textures.length };
+      let texBytes = 0;
+      for (const t of textures) texBytes += t.image.width * t.image.height * 4 * (t.generateMipmaps ? 4 / 3 : 1);
+      return { tris, meshes: draws, materials: mats.length + 1, textures: textures.length, texKiB: Math.round(texBytes / 1024), envMiB: env ? env.bytes / 1048576 : 0 };
     },
   };
   return api;

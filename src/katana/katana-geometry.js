@@ -301,8 +301,9 @@ function heartPath(cx, cy, s, rot) {
   const c = Math.cos(rot);
   const sn = Math.sin(rot);
   const pts = [];
-  for (let i = 0; i < 28; i++) {
-    const t = (i / 28) * Math.PI * 2;
+  const n = 14;
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
     const hx = 16 * Math.pow(Math.sin(t), 3);
     const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
     const x = (hx / 17) * s;
@@ -321,7 +322,7 @@ function crescentPath(cx, cy, r, flip) {
   const p = new THREE.Path();
   const sy = flip ? -1 : 1;
   const sx = 1.3;
-  const n = 22;
+  const n = 10;
   const a0 = Math.atan2(0.527, 0.85);
   const pts = [];
   for (let i = 0; i <= n; i++) {
@@ -347,7 +348,8 @@ function crescentPath(cx, cy, r, flip) {
 export function tsubaGeometry({ ry = 13.8, rz = 12.4, thick = 1.7, rim = 0.62, quality = 'high' } = {}) {
   const hi = quality !== 'low';
   const shape = new THREE.Shape();
-  ellipsePath(shape, 0, 0, rz, ry, hi ? 72 : 40);
+  // the plate is seen almost edge-on (a 3–4 px sliver at 1x): modest outline / hole resolution
+  ellipsePath(shape, 0, 0, rz, ry, hi ? 44 : 28);
   // nakago-ana (tang slot): wedge, wider at the mune side (top)
   const nak = new THREE.Path();
   nak.moveTo(-0.55, -5.0);
@@ -360,7 +362,7 @@ export function tsubaGeometry({ ry = 13.8, rz = 12.4, thick = 1.7, rim = 0.62, q
   const hitsu = (side) => {
     const p = new THREE.Path();
     const cx = side * 6.6;
-    const n = 18;
+    const n = 8;
     p.moveTo(cx, -3.6);
     for (let i = 0; i <= n; i++) {
       const a = -Math.PI / 2 + (Math.PI * i) / n;
@@ -385,8 +387,8 @@ export function tsubaGeometry({ ry = 13.8, rz = 12.4, thick = 1.7, rim = 0.62, q
     bevelEnabled: true,
     bevelThickness: 0.22,
     bevelSize: 0.22,
-    bevelSegments: hi ? 2 : 1,
-    curveSegments: hi ? 10 : 6,
+    bevelSegments: 1,
+    curveSegments: hi ? 4 : 3,
   });
   plate.translate(0, 0, -thick / 2);
   // shape (x, y) → model (z, y); extrusion → model x
@@ -399,7 +401,7 @@ export function tsubaGeometry({ ry = 13.8, rz = 12.4, thick = 1.7, rim = 0.62, q
       return out.set(0, Math.sin(a) * (ry - rim * 0.55), Math.cos(a) * (rz - rim * 0.55));
     }
   }
-  const rimGeo = new THREE.TubeGeometry(new Oval(), hi ? 128 : 64, rim + thick * 0.18, hi ? 10 : 6, true);
+  const rimGeo = new THREE.TubeGeometry(new Oval(), hi ? 48 : 32, rim + thick * 0.18, hi ? 6 : 5, true);
   rimGeo.scale(1.18, 1, 1); // a touch thicker across the plate than in the radial direction
   return { plate, rim: rimGeo };
 }

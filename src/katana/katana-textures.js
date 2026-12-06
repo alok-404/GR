@@ -1,6 +1,10 @@
 // Procedural katana textures, generated at runtime as DataTextures (no image files).
 // All maps are written as explicit RGBA bytes (alpha 255). Colour maps are sRGB,
 // normal / roughness / metalness maps are linear. Heights are in model px (reference px).
+//
+// Sizes follow the on-screen footprint (1 ref px ≈ 2.6 device px at 2560 CSS × DPR 1.5):
+// detail that matters at that scale is baked SUPERSAMPLED (ss × ss samples per texel, colour
+// averaged in linear light like the GPU's own filtering) instead of shipping 4–16× larger maps.
 import * as THREE from 'three';
 import { rng } from '../shared/brush.js';
 import { makeNoise2, fbm2 } from '../shared/noise.js';
@@ -12,6 +16,8 @@ const smooth = (a, b, x) => {
 };
 const mix = (a, b, t) => a + (b - a) * t;
 
+export const TEX_ANISOTROPY = 4;
+
 export function dataTexture(data, w, h, { srgb = false, repeat = false } = {}) {
   const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -19,7 +25,7 @@ export function dataTexture(data, w, h, { srgb = false, repeat = false } = {}) {
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 8;
+  t.anisotropy = TEX_ANISOTROPY;
   t.needsUpdate = true;
   return t;
 }
@@ -46,24 +52,50 @@ export function heightToNormal(H, w, h, texelU, texelV, wrapU = false, wrapV = t
   return out;
 }
 
-function blur(H, w, h, wrapU, wrapV) {
-  const o = new Float32Array(H.length);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let s = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        let yy = y + dy;
-        yy = wrapV ? (yy + h) % h : Math.min(h - 1, Math.max(0, yy));
-        for (let dx = -1; dx <= 1; dx++) {
-          let xx = x + dx;
-          xx = wrapU ? (xx + w) % w : Math.min(w - 1, Math.max(0, xx));
-          s += H[yy * w + xx];
-        }
-      }
-      o[y * w + x] = s / 9;
+// sRGB byte value (0..255, fractional ok) ↔ linear light, via a LUT (fast in the bake loops)
+const LIN = new Float32Array(1025);
+for (let i = 0; i <= 1024; i++) {
+  const c = i / 1024;
+  LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+const toLin = (v) => LIN[v <= 0 ? 0 : v >= 255 ? 1024 : (v * 4.0157) | 0];
+const toSrgb8 = (l) => (l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055) * 255;
+
+/**
+ * Supersampled bake. fn(u, v, o) gets texture coordinates in [0,1)² and writes
+ * o[0] height (model px), o[1..3] sRGB colour 0..255, o[4] roughness, o[5] metalness.
+ * Each of the w×h texels is the box average of ss×ss samples.
+ */
+function bake(w, h, ss, fn) {
+  const W = w * ss;
+  const HH = h * ss;
+  const acc = new Float32Array(w * h * 6);
+  const o = [0, 0, 0, 0, 0, 0];
+  for (let j = 0; j < HH; j++) {
+    const v = (j + 0.5) / HH;
+    const row = ((j / ss) | 0) * w;
+    for (let i = 0; i < W; i++) {
+      fn((i + 0.5) / W, v, o);
+      const k = (row + ((i / ss) | 0)) * 6;
+      acc[k] += o[0];
+      acc[k + 1] += toLin(o[1]);
+      acc[k + 2] += toLin(o[2]);
+      acc[k + 3] += toLin(o[3]);
+      acc[k + 4] += o[4];
+      acc[k + 5] += o[5];
     }
   }
-  return o;
+  const n = 1 / (ss * ss);
+  const H = new Float32Array(w * h);
+  const col = new Uint8Array(w * h * 4);
+  const orm = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const k = i * 6;
+    H[i] = acc[k] * n;
+    put(col, i * 4, toSrgb8(acc[k + 1] * n), toSrgb8(acc[k + 2] * n), toSrgb8(acc[k + 3] * n));
+    put(orm, i * 4, 255, acc[k + 4] * n * 255, acc[k + 5] * n * 255);
+  }
+  return { H, col, orm };
 }
 
 function put(arr, i, r, g, b) {
@@ -73,7 +105,7 @@ function put(arr, i, r, g, b) {
   arr[i + 3] = 255;
 }
 
-// Jittered-grid nearest-feature lookup (for samegawa nodules and tsuchime dimples).
+// Jittered-grid nearest-feature lookup (samegawa nodules, speckles, tsuchime dimples).
 function makeCells(seed, cols, rows) {
   const r = rng(seed);
   const pts = new Float32Array(cols * rows * 3);
@@ -126,7 +158,7 @@ function menukiRelief(x, y) {
     if (r < pet) {
       const t = r / pet;
       let ph = 0.55 + 0.45 * Math.sqrt(1 - t * t);
-      ph -= 0.25 * (1 - smooth(0.0, 0.25, Math.abs(Math.sin(a * 2.5)))) * smooth(0.3, 0.9, t); // petal parting
+      ph -= 0.3 * (1 - smooth(0.0, 0.25, Math.abs(Math.sin(a * 2.5)))) * smooth(0.3, 0.9, t); // petal parting
       if (t < 0.25) ph = 0.8 + 0.25 * (1 - t / 0.25); // stamen boss
       h = Math.max(h, ph);
     }
@@ -135,122 +167,123 @@ function menukiRelief(x, y) {
 }
 
 // ---------------------------------------------------------------------------
-// TSUKA-ITO: hishimaki diamond wrap over samegawa, with menuki under the wrap.
+// TSUKA-ITO: hishimaki wrap read the way the reference paints it at 1x — dark navy cords with a
+// single row of white samegawa diamonds in the upper part of the visible face (crossing knots
+// between them on the band centre line), a solid dark lower third, and a sparse speckled fade-in
+// toward the lacquer.
 //   len: wrap length (px), circ: circumference (px). u along, v around:
 //   v = 0 back, 0.25 bottom, 0.5 front, 0.75 top (matches the sweep).
+//   cordHalf: cord half width at the crossings (fraction of the pitch);
+//   bandC / bandH: the window band's centre above the front centre line and its half height (arc px);
+//   fade: length (px) over which the windows emerge, nodule by nodule.
+// Also returns the window centres (u, px) so a menuki can be centred in one.
 // ---------------------------------------------------------------------------
-// cordHalf = half cord width (fraction of the pitch); windowH = how far up the face the windows reach
-// (1 = to the top/bottom edges, < 1 = the folded cords there are broader)
-export function makeWrapMaps({ w = 1024, h = 512, len, circ, diamonds = 11, cordHalf = 0.21, windowH = 1, menuki = [], seed = 11 }) {
+export function makeWrapMaps({ w = 256, h = 128, ss = 2, len, circ, diamonds = 10, cordHalf = 0.19, bandC = 0.9, bandH = 3.2, fade = 17, menuki = [], seed = 11 }) {
   const p = len / diamonds;
-  const k = (2 * p) / circ; // cords cross on the face centre lines and over the top/bottom edges
-  const half = cordHalf; // half cord width as a fraction of the pitch (along u)
-  const capS = (windowH * circ) / 4; // windows end this far from the face centre line
-  const cordH = 0.55;
-  const H = new Float32Array(w * h);
-  const col = new Uint8Array(w * h * 4);
-  const orm = new Uint8Array(w * h * 4);
-  const n2 = makeNoise2(seed);
-  const cells = makeCells(seed + 3, 64, 48);
+  const lim = 0.5 - cordHalf; // window half extent in lattice units
+  const k = (lim * p) / bandH; // cord slope: a diamond spans ±bandH around the band centre
   const kn = Math.hypot(1, k);
-  for (let j = 0; j < h; j++) {
-    const s = ((j + 0.5) / h) * circ;
-    const ds = s - circ / 2;
-    for (let i = 0; i < w; i++) {
-      const u = ((i + 0.5) / w) * len;
-      const a = (u - k * ds) / p;
-      const b = (u + k * ds) / p;
-      const ra = Math.round(a);
-      const rb = Math.round(b);
-      const da = Math.abs(a - ra);
-      const db = Math.abs(b - rb);
-      const inA = da < half;
-      const inB = db < half;
-      // folded cords over the top/bottom edges (|ds| = circ/4), widened when windowH < 1
-      const edgeCell = ((Math.floor(b) - Math.floor(a)) & 1) !== 0 || Math.abs(Math.abs(ds) - circ / 4) < circ / 4 - capS;
-      const idx = j * w + i;
-      const o = idx * 4;
-      // silk weave: fine ribs across each cord (twill), slight fibre noise
-      const fib = n2(u * 9.0, s * 9.0);
-      let height;
-      let cr;
-      let cg;
-      let cb;
-      let rough;
-      let metal = 0;
-      if (inA || inB || edgeCell) {
-        let which; // 0 = A, 1 = B
-        if (inA && inB) which = ((ra + rb) >> 1) & 1;
-        else if (inA) which = 0;
-        else if (inB) which = 1;
-        else which = 2; // folded over the top/bottom edge
-        let prof;
-        let along;
-        let fold = 0;
-        if (which === 2) {
-          // the two cords twist over the edge: a soft ridge running around the handle
-          const ce = Math.min(Math.abs(a - Math.floor(a) - 0.5), Math.abs(b - Math.floor(b) - 0.5));
-          prof = 0.82 + 0.18 * Math.cos(Math.min(1, ce / 0.5) * Math.PI * 0.5);
-          along = s;
-        } else {
-          const d = which === 0 ? da : db;
-          prof = Math.pow(Math.max(0, 1 - (d / half) * (d / half)), 0.3);
-          // hineri: the cord is folded/twisted along its window-side edge → a raised lit ridge
-          if (!(inA && inB)) fold = Math.exp(-(((d / half) - 0.78) ** 2) / 0.03);
-          along = which === 0 ? (k * u + ds) / kn : (-k * u + ds) / kn;
-          if (inA && inB) prof += 0.22; // top cord bulges over the crossing
-        }
-        const rib = 0.5 + 0.5 * Math.cos((along / 0.36) * Math.PI * 2 + (which === 0 ? a : b) * 9.0);
-        height = cordH * prof + 0.05 * rib + 0.03 * fib + 0.08 * fold;
-        const shade = 0.8 + 0.16 * prof + 0.1 * rib + 0.12 * (fib - 0.5);
-        // dark navy silk; the folded edge shows a pale silvery sheen
-        cr = mix(24 * shade, 170, fold * 0.75);
-        cg = mix(37 * shade, 178, fold * 0.75);
-        cb = mix(64 * shade, 192, fold * 0.75);
-        rough = 0.6 - 0.08 * rib - 0.12 * fold;
-      } else {
-        // window: samegawa (ray skin) nodules, recessed below the cords
-        const edgeDist = (Math.min(da, db) - half) * p; // px to the nearest cord edge
-        const ao = smooth(0.0, 0.4, edgeDist);
-        const c = cells(u / 0.62, s / 0.62);
-        const nod = Math.max(0, 1 - (c[0] / 0.42) * (c[0] / 0.42));
-        height = -0.12 + 0.12 * Math.sqrt(nod) * (0.7 + 0.3 * c[1]);
-        let lum = mix(226, 255, 0.3 + 0.7 * Math.sqrt(nod)) * mix(0.8, 1, ao);
-        cr = lum * 0.96;
-        cg = lum * 0.975;
-        cb = lum * 1.0;
-        rough = 0.42 - 0.1 * nod;
-        // menuki showing through the window
+  const cordH = 0.5;
+  const n2 = makeNoise2(seed);
+  const nod = makeCells(seed + 3, 97, 61);
+  const spk = makeCells(seed + 7, 83, 47);
+  const { H, col, orm } = bake(w, h, ss, (U, V, o) => {
+    const u = U * len;
+    const s = V * circ;
+    const ds = s - circ / 2; // + toward the top
+    const dd = ds - bandC;
+    const a = (u - k * dd) / p;
+    const b = (u + k * dd) / p;
+    const n = Math.floor((a + b) / 2);
+    const ea = Math.abs(a - n - 0.5);
+    const eb = Math.abs(b - n - 0.5);
+    const win = (lim - Math.max(ea, eb)) * p; // > 0 inside the window (≈ px to its cord edge)
+    const band = 1 - smooth(bandH * 0.9, bandH * 1.5, Math.abs(dd)); // the upper face (windows' rows)
+    // emerging windows near the lacquer: nodules appear one by one along the first diamonds
+    const emerge = smooth(fade * 0.3, fade, u);
+    const fib = n2(u * 9.0, s * 9.0);
+    if (win > 0) {
+      const c = nod(u / 0.55, s / 0.55);
+      if (emerge >= 1 || c[1] < emerge * 1.15 - 0.1) {
+        const ao = smooth(0.0, 0.3, win);
+        const nd = Math.max(0, 1 - (c[0] / 0.42) * (c[0] / 0.42));
+        let height = -0.1 + 0.1 * Math.sqrt(nd);
+        const lum = mix(212, 246, 0.25 + 0.75 * Math.sqrt(nd)) * mix(0.7, 1, ao);
+        let cr = lum * 0.965;
+        let cg = lum * 0.98;
+        let cb = lum;
+        let rough = 0.48 - 0.1 * nd;
+        let metal = 0;
+        // menuki under the wrap, showing through this window
         for (const m of menuki) {
           const mx = (u - m.u) / (m.len / 2);
           const my = (s - m.s) / (m.hgt / 2);
           if (Math.abs(mx) < 1 && Math.abs(my) < 1) {
             const mh = menukiRelief(mx, my);
             if (mh > 0.02) {
-              height = -0.06 + 0.16 * mh;
-              // silver menuki (satin, partly lit like a diffuse relief so it never mirrors black)
-              const cav = 0.62 + 0.38 * smooth(0.1, 0.8, mh);
-              const l2 = 236 * cav * mix(0.8, 1, ao);
-              cr = l2 * 0.97;
+              height = -0.04 + 0.2 * mh;
+              const cav = 0.4 + 0.6 * smooth(0.15, 0.85, mh); // dark recesses so the petals read
+              const l2 = 232 * cav * mix(0.75, 1, ao);
+              cr = l2 * 0.975;
               cg = l2 * 0.985;
               cb = l2;
-              rough = 0.32 + 0.15 * (1 - cav);
-              metal = 0.55;
+              rough = 0.34 + 0.25 * (1 - cav);
+              metal = 0.5;
             }
           }
         }
+        o[0] = height;
+        o[1] = cr;
+        o[2] = cg;
+        o[3] = cb;
+        o[4] = rough;
+        o[5] = metal;
+        return;
       }
-      H[idx] = height;
-      put(col, o, cr, cg, cb);
-      put(orm, o, 255, rough * 255, metal * 255);
     }
-  }
+    // cord: dark navy silk. Inside the band the two cord layers cross between the windows
+    // (the top one bulges); elsewhere the folded cords lie side by side as a solid dark surface.
+    const da = Math.abs(a - Math.round(a));
+    const db = Math.abs(b - Math.round(b));
+    const onA = da < db;
+    const dc = onA ? da : db;
+    const prof = Math.pow(Math.max(0, 1 - (dc / 0.5) * (dc / 0.5)), 0.35);
+    const along = onA ? (k * u + ds) / kn : (-k * u + ds) / kn;
+    const rib = 0.5 + 0.5 * Math.cos((along / 0.34) * Math.PI * 2 + (onA ? a : b) * 9.0);
+    const cross = Math.max(0, 1 - Math.max(da, db) / 0.35) * band; // crossing knot
+    // hineri: the cord edge folded toward the window catches a faint (still dark) highlight
+    const fold = win > -0.6 && win <= 0 ? Math.exp(-(((win + 0.22) / 0.16) ** 2)) * band * emerge : 0;
+    o[0] = cordH * mix(0.8, prof, band) + 0.12 * cross + 0.04 * rib + 0.02 * fib + 0.04 * fold;
+    const shade = 0.82 + 0.12 * mix(0.8, prof, band) + 0.1 * rib + 0.12 * (fib - 0.5) - 0.12 * cross;
+    let cr = mix(21 * shade, 58, fold * 0.3);
+    let cg = mix(29 * shade, 68, fold * 0.3);
+    let cb = mix(52 * shade, 92, fold * 0.3);
+    // sparse pale speckles in the fade-in zone (the reference's dotted start of the wrap)
+    if (emerge < 1) {
+      const c = spk(u / 0.75, s / 0.75);
+      const dens = 0.4 * smooth(0, fade * 0.6, u) * (1 - emerge) * band;
+      if (c[1] < dens && c[0] < 0.3) {
+        const t = 1 - c[0] / 0.3;
+        cr = mix(cr, 168, t);
+        cg = mix(cg, 176, t);
+        cb = mix(cb, 192, t);
+      }
+    }
+    o[1] = cr;
+    o[2] = cg;
+    o[3] = cb;
+    o[4] = 0.66 - 0.08 * rib;
+    o[5] = 0;
+  });
   const nrm = heightToNormal(H, w, h, len / w, circ / h, false, true);
+  const windows = [];
+  for (let i = 0; i < diamonds; i++) windows.push((i + 0.5) * p);
   return {
     map: dataTexture(col, w, h, { srgb: true }),
     normalMap: dataTexture(nrm, w, h),
     ormMap: dataTexture(orm, w, h),
     pitch: p,
+    windows,
   };
 }
 
@@ -258,146 +291,149 @@ export function makeWrapMaps({ w = 1024, h = 512, len, circ, diamonds = 11, cord
 // LACQUER (urushi) section with raden (mother-of-pearl) inlaid dots.
 //   dots: [{ u, s, ru, rs, crescent }] in px.
 // ---------------------------------------------------------------------------
-export function makeLacquerMaps({ w = 1024, h = 256, len, circ, dots = [], seed = 5 }) {
-  const H = new Float32Array(w * h);
-  const col = new Uint8Array(w * h * 4);
-  const orm = new Uint8Array(w * h * 4);
+export function makeLacquerMaps({ w = 256, h = 128, ss = 2, len, circ, dots = [], seed = 5 }) {
   const n2 = makeNoise2(seed);
-  for (let j = 0; j < h; j++) {
-    const s = ((j + 0.5) / h) * circ;
-    for (let i = 0; i < w; i++) {
-      const u = ((i + 0.5) / w) * len;
-      const idx = j * w + i;
-      const o = idx * 4;
-      const deep = fbm2(n2, u * 0.12, s * 0.2, 3);
-      // deep navy urushi with a faint polished depth variation
-      let r = 16 * (0.9 + 0.2 * deep);
-      let g = 38 * (0.9 + 0.2 * deep);
-      let b = 70 * (0.92 + 0.18 * deep);
-      let hgt = 0;
-      let rough = 0.3 + 0.06 * deep;
-      for (const d of dots) {
-        const dx = (u - d.u) / d.ru;
-        const dy = (s - d.s) / d.rs;
-        let q = dx * dx + dy * dy;
-        if (d.crescent) {
-          const ex = (u - d.u + d.ru * 0.55) / (d.ru * 0.95);
-          const ey = (s - d.s) / (d.rs * 0.85);
-          if (ex * ex + ey * ey < 1) q = 2; // carve the inner disc out → crescent moon
-        }
-        if (q < 1.3) {
-          const inside = 1 - smooth(0.82, 1.0, q);
-          // nacre: cool white with a faint blue-violet shimmer
-          const sh = n2(u * 6 + d.u, s * 6);
-          r = mix(r, 214 + 18 * sh, inside);
-          g = mix(g, 222 + 14 * sh, inside);
-          b = mix(b, 238 + 10 * sh, inside);
-          hgt = Math.max(hgt, 0.05 * inside);
-          rough = mix(rough, 0.2, inside);
-        }
+  const { H, col, orm } = bake(w, h, ss, (U, V, o) => {
+    const u = U * len;
+    const s = V * circ;
+    const deep = fbm2(n2, u * 0.12, s * 0.2, 3);
+    // deep navy urushi with a faint polished depth variation
+    let r = 13 * (0.9 + 0.2 * deep);
+    let g = 31 * (0.9 + 0.2 * deep);
+    let b = 66 * (0.92 + 0.18 * deep);
+    let hgt = 0;
+    let rough = 0.24 + 0.05 * deep;
+    for (const d of dots) {
+      const dx = (u - d.u) / d.ru;
+      const dy = (s - d.s) / d.rs;
+      let q = dx * dx + dy * dy;
+      if (q > 1.3) continue;
+      if (d.crescent) {
+        const ex = (u - d.u + d.ru * 0.55) / (d.ru * 0.95);
+        const ey = (s - d.s) / (d.rs * 0.85);
+        if (ex * ex + ey * ey < 1) q = 2; // carve the inner disc out → crescent moon
       }
-      H[idx] = hgt;
-      put(col, o, r, g, b);
-      put(orm, o, 255, rough * 255, 0);
+      if (q < 1.3) {
+        const inside = 1 - smooth(0.7, 1.0, q);
+        // nacre: soft blue-grey with a faint shimmer (inlaid under the lacquer, never paper-white)
+        const sh = n2(u * 6 + d.u, s * 6);
+        r = mix(r, 150 + 16 * sh, inside);
+        g = mix(g, 162 + 12 * sh, inside);
+        b = mix(b, 186 + 10 * sh, inside);
+        hgt = Math.max(hgt, 0.04 * inside);
+        rough = mix(rough, 0.3, inside);
+      }
     }
-  }
+    o[0] = hgt;
+    o[1] = r;
+    o[2] = g;
+    o[3] = b;
+    o[4] = rough;
+    o[5] = 0;
+  });
   const nrm = heightToNormal(H, w, h, len / w, circ / h, false, true);
   return { map: dataTexture(col, w, h, { srgb: true }), normalMap: dataTexture(nrm, w, h), ormMap: dataTexture(orm, w, h) };
 }
 
 // ---------------------------------------------------------------------------
-// ENGRAVED SILVER (fuchi / kashira): dense karakusa scrolls with leaves cut into the
-// metal, darkened recesses (ibushi), bead rims and a fine stipple ground.
-// Drawn on a canvas in part-px space and read back as ALPHA.
+// ENGRAVED SILVER (fuchi / kashira): bright polished silver with karakusa scrolls CUT into it as
+// fine dark grooves (ibushi-darkened), groove + bead line at each end.
+// Drawn on a canvas in part-px space (ss× oversampled), read back as ALPHA.
 //   u along the part (0..1), v around (the texture repeats around the circumference).
 // ---------------------------------------------------------------------------
-export function makeEngraveMaps({ w = 256, h = 512, seed = 3, lenPx = 11.5, circPx = 17 } = {}) {
+export function makeEngraveMaps({ w = 64, h = 128, ss = 2, seed = 3, lenPx = 11.5, circPx = 17 } = {}) {
+  const W = w * ss;
+  const HH = h * ss;
   const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  ctx.scale(w / lenPx, h / circPx); // draw in model px
+  c.width = W;
+  c.height = HH;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.scale(W / lenPx, HH / circPx); // draw in model px
   ctx.strokeStyle = '#fff';
   ctx.fillStyle = '#fff';
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   const r = rng(seed);
-  // rims: a groove and a bead line at each end
-  ctx.lineWidth = 0.32;
-  for (const x of [0.95, lenPx - 0.95]) {
+  // end grooves and a dotted bead line next to each
+  ctx.lineWidth = 0.34;
+  for (const x of [0.9, lenPx - 0.9]) {
     ctx.beginPath();
     ctx.moveTo(x, -1);
     ctx.lineTo(x, circPx + 1);
     ctx.stroke();
   }
-  for (const x of [0.35, lenPx - 0.35]) {
-    for (let v = 0; v < circPx; v += 0.55) {
+  for (const x of [0.38, lenPx - 0.38]) {
+    for (let v = 0; v < circPx; v += 0.6) {
       ctx.beginPath();
-      ctx.arc(x, v, 0.16, 0, Math.PI * 2);
+      ctx.arc(x, v, 0.12, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   const scroll = (cx, cy, R, dir, rot) => {
     ctx.beginPath();
-    const turns = 1.15;
+    const turns = 1.1;
     for (let t = 0; t <= 1.0001; t += 0.025) {
       const a = rot + dir * t * turns * Math.PI * 2;
-      const rr = R * (1 - t * 0.82);
+      const rr = R * (1 - t * 0.8);
       const x = cx + Math.cos(a) * rr;
       const y = cy + Math.sin(a) * rr;
       if (t === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.lineWidth = 0.55;
+    ctx.lineWidth = 0.3;
     ctx.stroke();
-    // leaves budding outward from the outer whorl
-    for (let L = 0; L < 3; L++) {
-      const t = 0.08 + L * 0.2;
+    // leaf outlines budding from the outer whorl
+    for (let L = 0; L < 2; L++) {
+      const t = 0.1 + L * 0.25;
       const a = rot + dir * t * turns * Math.PI * 2;
-      const rr = R * (1 - t * 0.82);
+      const rr = R * (1 - t * 0.8);
       ctx.save();
       ctx.translate(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
       ctx.rotate(a + dir * 0.9);
       ctx.beginPath();
-      ctx.ellipse(0.7, 0, 0.8 + r() * 0.2, 0.36, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.ellipse(0.6, 0, 0.65 + r() * 0.15, 0.28, 0, 0, Math.PI * 2);
+      ctx.lineWidth = 0.22;
+      ctx.stroke();
       ctx.restore();
     }
   };
   // staggered scrolls on a vine, tiled around (draw ±circPx copies for a seamless wrap)
-  const rows = 5;
+  const rows = 4;
   for (const off of [-circPx, 0, circPx]) {
     ctx.beginPath();
     for (let v = -0.5; v <= circPx + 0.5; v += 0.2) {
-      const x = lenPx / 2 + 1.7 * Math.sin((v / circPx) * rows * Math.PI);
+      const x = lenPx / 2 + 1.6 * Math.sin((v / circPx) * rows * Math.PI);
       if (v === -0.5) ctx.moveTo(x, v + off);
       else ctx.lineTo(x, v + off);
     }
-    ctx.lineWidth = 0.45;
+    ctx.lineWidth = 0.3;
     ctx.stroke();
     for (let n = 0; n < rows; n++) {
       const cy = ((n + 0.5) / rows) * circPx + off;
       const side = n % 2 ? 1 : -1;
-      scroll(lenPx / 2 + side * 2.3, cy, 1.55, side, n * 1.7);
+      scroll(lenPx / 2 + side * 2.2, cy, 1.5, side, n * 1.7);
     }
   }
-  const img = ctx.getImageData(0, 0, w, h).data;
-  // takabori: the karakusa stands in relief, the ground between is cut down and darkened
-  let H = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) H[i] = -0.12 * (1 - img[i * 4 + 3] / 255);
-  H = blur(H, w, h, false, true);
+  const img = ctx.getImageData(0, 0, W, HH).data;
+  const G = new Float32Array(w * h); // groove coverage per texel
+  for (let y = 0; y < HH; y++) {
+    const row = ((y / ss) | 0) * w;
+    for (let x = 0; x < W; x++) G[row + ((x / ss) | 0)] += img[(y * W + x) * 4 + 3] / 255;
+  }
   const n2 = makeNoise2(seed + 9);
+  const H = new Float32Array(w * h);
   const col = new Uint8Array(w * h * 4);
   const orm = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      const cav = clamp01(-H[i] / 0.1);
-      const st = n2(x * 0.9, y * 0.9);
-      H[i] += 0.01 * st * cav; // nanako-like stipple on the ground
-      const l = mix(252, 96, Math.pow(cav, 0.8)) * (0.94 + 0.08 * st);
-      put(col, i * 4, l * 0.985, l * 0.99, l);
-      put(orm, i * 4, 255, (0.2 + 0.4 * cav + 0.05 * st) * 255, 255);
+      const g = G[i] / (ss * ss);
+      const st = n2(x * 0.7, y * 0.7);
+      H[i] = -0.08 * g + 0.006 * st;
+      // polished ground stays bright; the cut lines are darkened (ibushi) and rougher
+      const l = mix(238, 58, Math.pow(g, 0.85)) * (0.95 + 0.07 * st);
+      put(col, i * 4, l * 0.99, l * 0.995, l);
+      put(orm, i * 4, 255, mix(0.34, 0.72, g) * 255, mix(0.8, 0.3, g) * 255);
     }
   }
   const nrm = heightToNormal(H, w, h, lenPx / w, circPx / h, false, true);
@@ -405,79 +441,74 @@ export function makeEngraveMaps({ w = 256, h = 512, seed = 3, lenPx = 11.5, circ
 }
 
 // ---------------------------------------------------------------------------
-// HABAKI: seigaiha (overlapping wave fans) engraved over fine neko-gaki file marks,
-// border grooves at both ends. Cool silver with darkened recesses.
+// HABAKI: dark silver collar — seigaiha (overlapping wave fans) engraving over a mottled,
+// partly patinated ground (dark recesses, silver flecks), border grooves at both ends.
 // ---------------------------------------------------------------------------
-export function makeHabakiMaps({ w = 256, h = 256, seed = 21, lenPx = 17, circPx = 26, R = 2.3 } = {}) {
-  const H = new Float32Array(w * h);
-  const col = new Uint8Array(w * h * 4);
-  const orm = new Uint8Array(w * h * 4);
+export function makeHabakiMaps({ w = 128, h = 128, ss = 2, seed = 21, lenPx = 17, circPx = 26, R = 2.3 } = {}) {
   const n2 = makeNoise2(seed);
   const dy = R * 0.5; // row spacing
-  // keep the pattern seamless around: an integer number of rows and columns
+  // keep the pattern seamless around: an integer number of rows
   const nRows = Math.round(circPx / dy);
   const rowH = circPx / nRows;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const u = x / w;
-      const up = u * lenPx;
-      const vp = (y / h) * circPx;
-      // visible fan = the containing circle with the lowest centre (drawn last)
-      let best = 1e9;
-      let dist = 2;
-      const j0 = Math.floor(vp / rowH);
-      for (let j = j0 - 1; j <= j0 + 3; j++) {
-        const cy = j * rowH;
-        const ox = (((j % 2) + 2) % 2) * R;
-        const i0 = Math.round((up - ox) / (2 * R));
-        for (let i = i0 - 1; i <= i0 + 1; i++) {
-          const cx = i * 2 * R + ox;
-          const d = Math.hypot(up - cx, vp - cy) / R;
-          if (d < 1 && cy < best) {
-            best = cy;
-            dist = d;
-          }
+  const { H, col, orm } = bake(w, h, ss, (u, v, o) => {
+    const up = u * lenPx;
+    const vp = v * circPx;
+    // visible fan = the containing circle with the lowest centre (drawn last)
+    let best = 1e9;
+    let dist = 2;
+    const j0 = Math.floor(vp / rowH);
+    for (let j = j0 - 1; j <= j0 + 3; j++) {
+      const cy = j * rowH;
+      const ox = (((j % 2) + 2) % 2) * R;
+      const i0 = Math.round((up - ox) / (2 * R));
+      for (let i = i0 - 1; i <= i0 + 1; i++) {
+        const cx = i * 2 * R + ox;
+        const d = Math.hypot(up - cx, vp - cy) / R;
+        if (d < 1 && cy < best) {
+          best = cy;
+          dist = d;
         }
       }
-      const ring = Math.abs(((dist * 2.2) % 1) - 0.5) * 2; // 1 on the ring lines
-      const groove = Math.pow(clamp01((ring - 0.6) / 0.4), 1.5) + Math.pow(clamp01((dist - 0.8) / 0.2), 1.5);
-      const t = (up * 0.82 + vp * 0.57) / 0.4 + 2.5 * n2(up * 0.6, vp * 0.6);
-      const sc = Math.pow(Math.abs(Math.sin(t * Math.PI)), 6) * 0.35;
-      const border = Math.max(1 - smooth(0.0, 0.05, Math.abs(u - 0.06)), 1 - smooth(0.0, 0.04, Math.abs(u - 0.95)));
-      const cav = clamp01(Math.max(groove, border, sc));
-      H[y * w + x] = -0.07 * cav;
-      const l = mix(246, 70, Math.pow(cav, 0.8)) * (0.93 + 0.1 * n2(up * 3, vp * 3));
-      put(col, (y * w + x) * 4, l * 0.985, l * 0.99, l);
-      put(orm, (y * w + x) * 4, 255, (0.38 + 0.3 * cav) * 255, 255); // satin finish picks up the sky
     }
-  }
+    const ring = Math.abs(((dist * 2.2) % 1) - 0.5) * 2; // 1 on the ring lines
+    const groove = Math.pow(clamp01((ring - 0.55) / 0.45), 1.3) + Math.pow(clamp01((dist - 0.78) / 0.22), 1.3);
+    const border = Math.max(1 - smooth(0.0, 0.06, Math.abs(u - 0.05)), 1 - smooth(0.0, 0.05, Math.abs(u - 0.96)));
+    // patina: soft dark blotches at ~2–3 px (the reference's mottled grey-black collar)
+    const pat = fbm2(n2, up * 0.42 + 3.1, vp * 0.42, 3);
+    const blot = 1 - smooth(0.36, 0.5, pat);
+    const cav = clamp01(Math.max(groove * 0.85, border, blot * 0.95));
+    o[0] = -0.07 * cav;
+    const l = mix(232, 34, Math.pow(cav, 0.75)) * (0.9 + 0.16 * n2(up * 3, vp * 3));
+    o[1] = l * 0.985;
+    o[2] = l * 0.99;
+    o[3] = l;
+    o[4] = 0.36 + 0.34 * cav;
+    o[5] = mix(0.9, 0.35, cav);
+  });
   const nrm = heightToNormal(H, w, h, lenPx / w, circPx / h, false, true);
   return { map: dataTexture(col, w, h, { srgb: true, repeat: true }), normalMap: dataTexture(nrm, w, h, { repeat: true }), ormMap: dataTexture(orm, w, h, { repeat: true }) };
 }
 
 // ---------------------------------------------------------------------------
-// TSUBA IRON: tsuchime (hammered) dimples + fine ishime grain, dark cool patina.
-// Tile ≈ 6 px; repeat it via texture.repeat.
+// TSUBA IRON: tsuchime (hammered) dimples + fine ishime grain, near-black cool patina.
+// Tile ≈ 6 px; repeat it via texture.repeat (rim uvs are pre-scaled to the same tile).
 // ---------------------------------------------------------------------------
-export function makeIronMaps({ w = 256, h = 256, seed = 31, tilePx = 6 } = {}) {
-  const H = new Float32Array(w * h);
-  const col = new Uint8Array(w * h * 4);
-  const orm = new Uint8Array(w * h * 4);
+export function makeIronMaps({ w = 64, h = 64, ss = 2, seed = 31, tilePx = 6 } = {}) {
   const cells = makeCells(seed, 6, 6);
   const n2 = makeNoise2(seed + 1);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      const c = cells((x / w) * 6, (y / h) * 6);
-      const dimple = -0.07 * Math.max(0, 1 - c[0] * c[0] * 1.8);
-      // ishime: fine stone-like grain, tileable via wrapped noise lookups
-      const g = n2((x % w) * 0.25, (y % h) * 0.25);
-      H[i] = dimple + 0.01 * g;
-      const l = (40 + 14 * g + 10 * c[1]) * (1 + dimple * 2);
-      put(col, i * 4, l * 0.92, l * 0.97, l * 1.1);
-      put(orm, i * 4, 255, (0.48 + 0.12 * g) * 255, 0.55 * 255);
-    }
-  }
+  const { H, col, orm } = bake(w, h, ss, (u, v, o) => {
+    const c = cells(u * 6, v * 6);
+    const dimple = -0.07 * Math.max(0, 1 - c[0] * c[0] * 1.8);
+    // ishime: fine stone-like grain, tileable via wrapped noise lookups
+    const g = n2(((u * w * 4) % (w * 4)) * 0.25, ((v * h * 4) % (h * 4)) * 0.25);
+    o[0] = dimple + 0.01 * g;
+    const l = (27 + 12 * g + 8 * c[1]) * (1 + dimple * 2.5);
+    o[1] = l * 0.94;
+    o[2] = l * 0.98;
+    o[3] = l * 1.1;
+    o[4] = 0.5 + 0.12 * g;
+    o[5] = 0.55;
+  });
   const nrm = heightToNormal(H, w, h, tilePx / w, tilePx / h, true, true);
   return { map: dataTexture(col, w, h, { srgb: true, repeat: true }), normalMap: dataTexture(nrm, w, h, { repeat: true }), ormMap: dataTexture(orm, w, h, { repeat: true }) };
 }
@@ -485,13 +516,13 @@ export function makeIronMaps({ w = 256, h = 256, seed = 31, tilePx = 6 } = {}) {
 // ---------------------------------------------------------------------------
 // BLADE: hamon (temper line) + polish zones. u along (0 machi → 1 tip), v across
 // (0 edge → 1 mune ridge). Colour map (sRGB) + roughness/metalness map.
+//   kissaki (u > yokote): pale boshi polish across the whole width (no dark shinogi-ji past the
+//   yokote), a short dark hook on the ha side of the yokote, a matte grey mune (no halo).
 // ---------------------------------------------------------------------------
-export function makeBladeMaps({ w = 1024, h = 128, yokote = 0.876, shinogi = 0.6, seed = 41 } = {}) {
-  const col = new Uint8Array(w * h * 4);
-  const orm = new Uint8Array(w * h * 4);
+export function makeBladeMaps({ w = 512, h = 64, ss = 1, yokote = 0.876, shinogi = 0.6, seed = 41 } = {}) {
   const n2 = makeNoise2(seed);
   const r = rng(seed);
-  // nie: scattered martensite crystals along the habuchi (precomputed sparkle points)
+  // nie: scattered martensite crystals along the habuchi (sparkle points on the output grid)
   const sparkle = new Float32Array(w * h);
   for (let n = 0; n < w * 3; n++) {
     const x = Math.floor(r() * w);
@@ -506,56 +537,59 @@ export function makeBladeMaps({ w = 1024, h = 128, yokote = 0.876, shinogi = 0.6
     if (u > yokote) v = mix(v, 0.34, smooth(yokote, yokote + 0.04, u));
     return v;
   };
-  const hvCol = new Float32Array(w);
-  for (let x = 0; x < w; x++) hvCol[x] = hamonV((x + 0.5) / w);
-  for (let y = 0; y < h; y++) {
-    const v = (y + 0.5) / h;
-    for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const i = y * w + x;
-      const hv = hvCol[x];
-      const d = v - hv; // < 0 inside the hardened edge zone
-      // habuchi: soft misty boundary (nioi) with ashi streaks toward the edge
-      const ashi = Math.pow(Math.abs(Math.sin(u * 160 + 2.0 * n2(u * 40, 1.0))), 30) * (1 - smooth(-0.14, -0.02, d)) * smooth(-0.2, -0.08, d);
-      const inHamon = 1 - smooth(-0.025, 0.02, d);
-      const nioi = Math.exp(-((d + 0.004) * (d + 0.004)) / 0.0005);
-      const nie = sparkle[i] * Math.exp(-(d * d) / 0.002);
-      // jihada: faint itame (wood-grain) forging pattern in the body steel
-      const ji = fbm2(n2, u * 60 + 4 * n2(u * 8, v * 3), v * 7, 3);
-      let lum;
-      let rough;
-      let metal;
-      if (v > 1 - 0.09) {
-        // mune
-        lum = 214;
-        rough = 0.1;
-        metal = 1;
-      } else if (v > shinogi) {
-        // shinogi-ji: burnished (migaki) → darker, glassier mirror
-        lum = 210 + 6 * ji;
-        rough = 0.045;
-        metal = 1;
-      } else {
-        lum = 226 + 8 * ji;
-        rough = 0.07 + 0.02 * ji;
-        metal = 1;
-      }
-      // hardened edge zone: frosty white, rougher, partly dielectric (hazuya polish)
-      const hz = Math.max(inHamon, ashi * 0.6);
-      lum = mix(lum, 246, hz * 0.92);
-      rough = mix(rough, 0.3, hz);
-      metal = mix(metal, 0.55, hz);
-      lum += 10 * nioi + 14 * nie;
-      rough = mix(rough, 0.22, Math.min(1, nioi * 0.8));
-      // the ground edge (ha) itself catches a hair-line of light
-      const edge = 1 - smooth(0.0, 0.03, v);
-      lum = mix(lum, 250, edge * 0.6);
-      // yokote: thin bright ridge line across the blade
-      const yk = Math.exp(-((u - yokote) * (u - yokote)) / 0.000004) * (v < shinogi ? 1 : 0.4);
-      lum = mix(lum, 252, yk * 0.8);
-      put(col, i * 4, lum * 0.965, lum * 0.98, lum);
-      put(orm, i * 4, 255, rough * 255, metal * 255);
+  const hookW = 0.0055; // ≈ 0.45 ref px along the blade
+  const { col, orm } = bake(w, h, ss, (u, v, o) => {
+    const xi = Math.min(w - 1, (u * w) | 0);
+    const yi = Math.min(h - 1, (v * h) | 0);
+    const hv = hamonV(u);
+    const d = v - hv; // < 0 inside the hardened edge zone
+    // habuchi: soft misty boundary (nioi) with ashi streaks toward the edge
+    const ashi = Math.pow(Math.abs(Math.sin(u * 160 + 2.0 * n2(u * 40, 1.0))), 30) * (1 - smooth(-0.14, -0.02, d)) * smooth(-0.2, -0.08, d);
+    const inHamon = 1 - smooth(-0.025, 0.02, d);
+    const nioi = Math.exp(-((d + 0.004) * (d + 0.004)) / 0.0005);
+    const nie = sparkle[yi * w + xi] * Math.exp(-(d * d) / 0.002);
+    // jihada: faint itame (wood-grain) forging pattern in the body steel
+    const ji = fbm2(n2, u * 60 + 4 * n2(u * 8, v * 3), v * 7, 3);
+    const kis = smooth(yokote, yokote + 0.012, u); // past the yokote
+    let lum;
+    let rough;
+    let metal;
+    if (v > 1 - 0.09) {
+      // mune: satin grey, never brighter than the paper behind it
+      lum = 196;
+      rough = 0.3;
+      metal = 0.85;
+    } else if (v > shinogi) {
+      // shinogi-ji: burnished (migaki) → darker, glassier mirror; pale boshi polish in the kissaki
+      lum = mix(210 + 6 * ji, 236, kis);
+      rough = mix(0.045, 0.17, kis);
+      metal = mix(1, 0.7, kis);
+    } else {
+      lum = mix(226 + 8 * ji, 238, kis);
+      rough = mix(0.07 + 0.02 * ji, 0.15, kis);
+      metal = mix(1, 0.75, kis);
     }
-  }
+    // hardened edge zone: frosty white, rougher, partly dielectric (hazuya polish)
+    const hz = Math.max(inHamon, ashi * 0.6);
+    lum = mix(lum, 246, hz * 0.92);
+    rough = mix(rough, 0.3, hz);
+    metal = mix(metal, 0.55, hz);
+    lum += 10 * nioi + 14 * nie;
+    rough = mix(rough, 0.22, Math.min(1, nioi * 0.8));
+    // the ground edge (ha) itself catches a hair-line of light
+    const edge = 1 - smooth(0.0, 0.03, v);
+    lum = mix(lum, 250, edge * 0.6);
+    // yokote hook: a short dark accent on the ha side of the yokote line
+    const yk = Math.exp(-((u - yokote) * (u - yokote)) / (hookW * hookW)) * smooth(0.12, 0.3, v) * (1 - smooth(shinogi - 0.02, shinogi + 0.08, v));
+    lum = mix(lum, 96, yk * 0.85);
+    rough = mix(rough, 0.45, yk);
+    metal = mix(metal, 0.4, yk);
+    o[0] = 0;
+    o[1] = lum * 0.965;
+    o[2] = lum * 0.98;
+    o[3] = lum;
+    o[4] = rough;
+    o[5] = metal;
+  });
   return { map: dataTexture(col, w, h, { srgb: true }), ormMap: dataTexture(orm, w, h) };
 }
