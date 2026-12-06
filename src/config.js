@@ -393,3 +393,64 @@ export const PETALS = {
     [58, 61, 8, 10, 'far'], [251, 108, 7, -20, 'far'], [534, 321, 7, 15, 'far'], [516, 412, 6, 50, 'far'],
   ],
 };
+
+// ---------------------------------------------------------------------------
+// M5: TITLE (src/title/). The title is a plane in world space at depth D (in front of the far
+// and mid ranges; the D 345 fog-wisp bank drifts over its lower edge). Its texture covers the
+// design box `box` (reference px); every language is fitted to the reference title box `fit`.
+// Latin: hand-authored stroke skeletons (reference px, measured off the reference title), each
+// [points, width px, options]; strokes are painted in the listed order with a bristle brush
+// (src/shared/brush.js). Non-Latin scripts: the subset brush fonts (src/title/fonts/), drawn
+// with the same tilt and slant and passed through the same ink shader.
+export const TITLE = {
+  D: 350,
+  box: { x0: 300, x1: 1156, y0: 262, y1: 484 }, // texture area (ref px)
+  fit: { x0: 345, x1: 1100, y0: 300, y1: 440 }, // where the letters of every language must fit
+  tiltDeg: -4,
+  slant: 0.18, // italic shear for the font-based scripts (the reference lettering leans right)
+  // extra weight for the brush fonts (stroked outline width × font size): thin ones get more
+  fontBold: { default: 0.035, 'Yuji Boku': 0.1, 'Marck Script': 0.075, 'Ma Shan Zheng': 0.03 },
+  // scripts with tall dots / deep descenders may use more height than TITLE.fit (the Latin
+  // flourishes already reach well past it): scale on the fitted size
+  fontFit: { 'Aref Ruqaa': 1.35, 'Noto Nastaliq Urdu': 1.55, Galada: 1.15 },
+  tex: { w: 1536 },
+  bristles: 56,
+  strokes: [
+    // G: the big arc, the tongue, the tail streak to the lower left, a thin drip
+    [[[547, 333], [522, 329], [497, 335], [473, 346], [453, 360], [435, 377], [423, 396], [419, 411], [432, 422], [460, 426], [490, 419], [513, 409], [530, 398]], 24, { taper: [0.05, 0.12] }],
+    [[[497, 378], [526, 375], [550, 375], [542, 392], [527, 407]], 18, {}],
+    [[[442, 386], [404, 399], [364, 414], [328, 429]], 9, { dry: 0.9, taper: [0.02, 0.6] }],
+    [[[518, 410], [507, 438], [494, 472]], 6, { dry: 0.8, taper: [0.02, 0.7] }],
+    // R: stem, bowl, the long leg flourish
+    [[[592, 338], [588, 372], [584, 404], [580, 432], [568, 462]], 20, { taper: [0.04, 0.5], dry: 0.6 }],
+    [[[590, 340], [626, 336], [650, 347], [649, 363], [630, 375], [602, 380]], 17, {}],
+    [[[606, 384], [642, 408], [682, 431], [732, 454]], 18, { taper: [0.04, 0.55], dry: 0.6 }],
+    // E: spine and three bars
+    [[[705, 342], [700, 380], [697, 418]], 16, {}],
+    [[[702, 340], [732, 338], [760, 334]], 16, { taper: [0.02, 0.4] }],
+    [[[700, 370], [728, 368], [753, 366]], 14, { taper: [0.02, 0.4] }],
+    [[[696, 412], [732, 408], [768, 400]], 17, { taper: [0.02, 0.4] }],
+    // V: left arm down, right arm up into the streak
+    [[[789, 340], [800, 372], [811, 400], [819, 418]], 20, {}],
+    [[[819, 418], [835, 386], [851, 350], [878, 306]], 16, { taper: [0.02, 0.55], dry: 0.6 }],
+    // I (with its ink dot below, like a brushed "!")
+    [[[899, 334], [896, 366], [893, 397]], 26, { taper: [0.04, 0.4] }],
+    [[[889, 410], [887, 421]], 27, { taper: [0.25, 0.25] }],
+    // X: the short arm, then the long slash from the top-right flourish
+    [[[960, 338], [988, 360], [1012, 390], [1038, 413], [1062, 424], [1084, 427]], 20, { taper: [0.04, 0.4], dry: 0.5 }],
+    [[[1108, 286], [1080, 312], [1052, 340], [1020, 370], [988, 398], [958, 420], [938, 434]], 20, { taper: [0.25, 0.2] }],
+    // dry flicks: the long thin streaks the reference trails off its stroke ends
+    [[[448, 382], [404, 404], [360, 424], [322, 440]], 5, { dry: 1, taper: [0.02, 0.5] }],
+    [[[640, 410], [690, 438], [752, 462]], 6, { dry: 1, taper: [0.05, 0.5] }],
+    [[[960, 420], [930, 440], [900, 456]], 5, { dry: 1, taper: [0.05, 0.6] }],
+    [[[1066, 428], [1096, 422], [1112, 418]], 4, { dry: 1, taper: [0.1, 0.5] }],
+  ],
+  splatter: { count: 44, seed: 5 },
+  // timing (brief 5.2): roll-out, hold, dissolve; reduced motion → crossfade only
+  rollMs: 1400,
+  holdMs: 1300,
+  dissolveMs: 700,
+  reducedCrossfadeMs: 600,
+  ease: [0.22, 1, 0.36, 1],
+  ink: '#1B2A47',
+};

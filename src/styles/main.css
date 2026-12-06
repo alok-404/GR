@@ -234,10 +234,34 @@ button { font: inherit; color: inherit; }
   z-index: 5;
 }
 .title-meta {
-  position: absolute; left: 50%; top: 62%;
+  position: absolute; left: 50%; top: calc(100% * 492 / 819);
   transform: translateX(-50%);
-  display: none; /* enabled with the title system (M5) */
+  display: none; /* shown by the title system (src/title/title.js adds .is-on) */
+  flex-direction: column; align-items: center;
+  gap: calc(var(--u) * 9);
+  color: var(--ink);
 }
+.title-meta.is-on { display: flex; }
+.lang-label {
+  font: 500 calc(var(--u) * 11) / 1 var(--font-ui);
+  letter-spacing: 0.4em; margin-right: -0.4em; /* tracked caps, optically centred */
+  text-transform: uppercase;
+  opacity: 0.6;
+  white-space: nowrap;
+  min-height: 1em;
+}
+.lang-dots { display: flex; gap: calc(var(--u) * 7); }
+.lang-dot {
+  width: calc(var(--u) * 5); height: calc(var(--u) * 5);
+  padding: 0; border: 1px solid rgba(27, 42, 71, 0.55); border-radius: 50%;
+  background: transparent; cursor: pointer;
+  transition: background 0.3s, transform 0.3s;
+}
+.lang-dot[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); transform: scale(1.25); }
+.lang-dot:hover { background: rgba(27, 42, 71, 0.35); }
+/* a larger hit area than the 5 px dot */
+.lang-dot { position: relative; }
+.lang-dot::after { content: ''; position: absolute; inset: calc(var(--u) * -5); }
 
 .scroll-indicator {
   position: absolute;

@@ -10,6 +10,7 @@ import { createPost } from './post.js';
 import { createKatana } from '../katana/katana.js';
 import { createRibbons } from '../katana/ribbons.js';
 import { createBlossom } from '../blossom/index.js';
+import { createTitle } from '../title/title.js';
 import { A0, TAN } from './space.js';
 
 function pickQuality() {
@@ -87,6 +88,12 @@ export function startWorld(canvas) {
   let cssPerRef = W / REF.w; // CSS px per reference px, measured from the katana slot on layout
   const blossom = createBlossom({ quality, reduced, msaa, cssPerRef: () => cssPerRef });
   scene.add(blossom.group);
+
+  // ---- title "GREVIX" in 15 languages (M5) -----------------------------------------
+  // A plane at TITLE.D in the painter's order; its masks bake in idle slices after the first
+  // frame (the intro curtain will cover this in M6).
+  const title = createTitle({ reduced });
+  scene.add(title.mesh);
   // reused frame object for blossom.update (no per-frame allocation)
   const bFrame = { t: 0, dt: 0, pointer: null, vw: W, vh: H, camera };
 
@@ -140,7 +147,7 @@ export function startWorld(canvas) {
   let revealT = 0;
   const REVEAL_S = 0.4;
   const PREWARM_SLICE = 24; // sub-steps per frame (≈ 3 ms at the high level)
-  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, blossom, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
+  const world = { renderer, scene, camera, quality, mountains, fog, enso, pagoda, blossom, title, katana: null, ribbons: null, kFrame, kAnchor, kAxis, add: (fn) => updaters.push(fn), heroReady: null };
   const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 50));
   let heroResolve;
   world.heroReady = new Promise((res) => (heroResolve = res));
@@ -236,6 +243,7 @@ export function startWorld(canvas) {
     // is revealed vertically instead of cropping the cliff and pagoda)
     camera.fov = a < A0 && a >= 1.15 ? Math.min(34, (2 * Math.atan((TAN * A0) / a) * 180) / Math.PI) : CAMERA.fov;
     camera.updateProjectionMatrix();
+    title.layout(camera);
     onScroll();
     layoutKatana();
   }
@@ -331,6 +339,9 @@ export function startWorld(canvas) {
     for (const m of allTimed) if (m.uniforms.uTime) m.uniforms.uTime.value = t;
     for (const fn of updaters) fn(t, dt);
 
+    // title roll-out loop (real dt even with reduced motion: it still crossfades languages)
+    title.update(t, Math.min(rawDt, 0.1));
+
     // blossom sway, gusts and falling petals
     bFrame.t = t;
     bFrame.dt = reduced ? 0 : dt;
@@ -341,7 +352,10 @@ export function startWorld(canvas) {
 
     post.render(dt, t);
     // the hero is built once the first world frame is on screen
-    if (++frames === 1) idle(buildHero);
+    if (++frames === 1) {
+      idle(buildHero);
+      title.startBaking();
+    }
     if (!reduced && !noAdapt && hero !== 'building') adaptQuality(dt);
   }
   renderer.setAnimationLoop(frame);
