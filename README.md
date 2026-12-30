@@ -16,7 +16,7 @@ Judge performance with the production build (`npm run build && npm run preview`)
 
 ## Placeholder content
 
-The About, Projects, Events, Community and Blog sections in `index.html` contain neutral **sample copy** in the right shape: project titles, event cadences, post excerpts and an invite link to `mailto:hello@example.com`. Replace them with GREVIX's real content before launch.
+The About, Projects, Events and Community sections in `index.html` contain neutral **sample copy** in the right shape: project titles, event cadences and an invite link to `mailto:hello@example.com`. Replace them with GREVIX's real content before launch.
 
 ## Project docs
 

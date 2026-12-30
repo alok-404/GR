@@ -100,7 +100,7 @@ export const LANGUAGES = [
   { code: 'arz', label: 'مصري', text: 'جريفيكس', script: 'arabic', rtl: true, font: 'Aref Ruqaa' },
 ];
 
-export const NAV = ['Home', 'About', 'Projects', 'Events', 'Community', 'Blog'];
+export const NAV = ['Home', 'About', 'Projects', 'Events', 'Community'];
 
 // ---------------------------------------------------------------------------
 // M2: MOUNTAIN WORLD
