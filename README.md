@@ -10,20 +10,13 @@ npm run dev        # http://localhost:5173
 npm run build && npm run preview   # http://localhost:4173 — judge performance here
 ```
 
-URL flags: `?quality=low|medium|high` forces a quality tier, and `?noadapt` turns off dynamic quality (for QA screenshots).
+Judge performance with the production build, not the dev server, which is unbundled and slower.
 
-Judge performance with the production build (`npm run build && npm run preview`), not the dev server. The dev server is unbundled and slower. Adaptive quality is on by default (add `?noadapt` to fix the tier). `?nointro` skips the loading curtain for testing.
+URL flags: `?quality=low|medium|high` forces a quality tier, `?noadapt` turns off adaptive quality, and `?nointro` skips the loading curtain.
 
 ## Section content
 
 The About, Projects, Events and Community sections in `index.html` are written from the facts on grevix.online (about, projects, events and community pages, read 2026-12-30): the five GitHub projects with their status labels, Grevix Liquidity 2027, the AfterCode hackathon, and the Discord, GitHub, LinkedIn, Instagram, X and contact@grevix.online links. When a project's status or an event changes, update both sites. Project star counts are left out on purpose because they go stale.
-
-## Project docs
-
-- `docs/BRIEF.md`: the full specification.
-- `docs/PLAN.md`: the reference analysis and the tech plan.
-- `docs/PROGRESS.md`: milestone log with measurements and known gaps.
-- `docs/HANDOFF.md`: the current status.
 
 ## Title languages: please have these checked
 
