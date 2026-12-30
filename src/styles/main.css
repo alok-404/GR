@@ -138,15 +138,34 @@ button { font: inherit; color: inherit; }
   letter-spacing: 0.12em;
   margin-right: -0.12em; /* cancel trailing tracking */
   text-transform: uppercase;
-  color: var(--ink);
+  white-space: nowrap;
+  text-align: center;
+  color: transparent; /* the real text is only a spacer: the label drawn in ::before is what shows */
   transition: color 0.3s, opacity 0.3s;
 }
+/* Spacer weights stay as in the reference (HOME semi-bold), so the row never re-flows. */
 .main-nav li:nth-child(1) a { font-weight: 600; }
-.main-nav li:nth-child(2) a { opacity: 0.9; }
-.main-nav li:nth-child(3) a { opacity: 0.86; }
-.main-nav li:nth-child(4) a { opacity: 0.78; }
-.main-nav li:nth-child(5) a { opacity: 0.72; }
-.main-nav a:hover, .main-nav a:focus-visible { opacity: 1; }
+/* Visible label: semi-bold follows aria-current (set by nav.js), not list position. Bold
+   text is 1–2 px wider; drawn over a fixed spacer it spills evenly instead of shoving the
+   links to its right. The "/ ''" alt text keeps screen readers from reading it twice. */
+.main-nav a::before {
+  content: attr(data-label);
+  content: attr(data-label) / '';
+  position: absolute; inset: 0;
+  text-align: inherit;
+  font-weight: 500;
+  color: var(--ink);
+  pointer-events: none;
+}
+.main-nav a[aria-current]::before { font-weight: 600; }
+/* The reference's fade along the row, now only on the links that are not current. */
+.main-nav li:nth-child(1) a:not([aria-current]) { opacity: 0.9; }
+.main-nav li:nth-child(2) a:not([aria-current]) { opacity: 0.9; }
+.main-nav li:nth-child(3) a:not([aria-current]) { opacity: 0.86; }
+.main-nav li:nth-child(4) a:not([aria-current]) { opacity: 0.78; }
+.main-nav li:nth-child(5) a:not([aria-current]) { opacity: 0.72; }
+/* Same specificity as the fade rules (0,3,2) and later, so hover wins (it used to lose). */
+.main-nav li:nth-child(n) a:is(:hover, :focus-visible) { opacity: 1; }
 
 /* hover underline: grows from the center with a tiny diamond */
 .main-nav a::after {
@@ -423,7 +442,8 @@ html.reveal-armed [data-reveal] { opacity: 0; }
   .site-header.menu-open .main-nav { transform: none; visibility: visible; transition: transform 0.55s var(--ease-ink); }
   .main-nav ul { flex-direction: column; align-items: flex-start; gap: 24px; }
   .main-nav li + li::before { display: none; }
-  .main-nav li a, .main-nav li:nth-child(n) a { font-size: 15px; opacity: 0.85; }
+  .main-nav li a, .main-nav li:nth-child(n) a { font-size: 15px; }
+  .main-nav li:nth-child(n) a:not([aria-current]) { opacity: 0.85; } /* beats the desktop fade */
   .main-nav .nav-indicator { display: none; }
   .menu-toggle {
     display: block; position: absolute;
