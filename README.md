@@ -14,9 +14,9 @@ URL flags: `?quality=low|medium|high` forces a quality tier, and `?noadapt` turn
 
 Judge performance with the production build (`npm run build && npm run preview`), not the dev server. The dev server is unbundled and slower. Adaptive quality is on by default (add `?noadapt` to fix the tier). `?nointro` skips the loading curtain for testing.
 
-## Placeholder content
+## Section content
 
-The About, Projects, Events and Community sections in `index.html` contain neutral **sample copy** in the right shape: project titles, event cadences and an invite link to `mailto:hello@example.com`. Replace them with GREVIX's real content before launch.
+The About, Projects, Events and Community sections in `index.html` are written from the facts on grevix.online (about, projects, events and community pages, read 2026-12-30): the five GitHub projects with their status labels, Grevix Liquidity 2027, the AfterCode hackathon, and the Discord, GitHub, LinkedIn, Instagram, X and contact@grevix.online links. When a project's status or an event changes, update both sites. Project star counts are left out on purpose because they go stale.
 
 ## Project docs
 

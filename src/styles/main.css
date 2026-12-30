@@ -350,6 +350,16 @@ button { font: inherit; color: inherit; }
 .card .card-tag, .card .card-meta { color: var(--ink); } /* full ink under their opacity: AA */
 .card .card-tag { margin-bottom: 14px; font-size: 11px; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.74; }
 .card .card-meta { margin-top: 18px; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.74; }
+.card .card-action { margin-top: 24px; }
+/* links in card text: the global reset drops underlines, so mark them with a quiet ink line */
+.card p a:not(.cta), .card h3 a {
+  color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px;
+  text-underline-offset: 3px; text-decoration-color: rgba(27, 42, 71, 0.35);
+  transition: text-decoration-color 0.3s;
+}
+.card h3 a { text-decoration-color: transparent; }
+.card p a:not(.cta):hover, .card p a:not(.cta):focus-visible,
+.card h3 a:hover, .card h3 a:focus-visible { text-decoration-color: var(--ink); }
 /* events: rows with the cadence on the left */
 .events { list-style: none; margin: 0; padding: 0; display: grid; gap: 22px; max-width: 900px; }
 .card-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 28px; }
